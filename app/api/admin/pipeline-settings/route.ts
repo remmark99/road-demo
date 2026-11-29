@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { createNotificationAdminClient } from "@/lib/notifications/admin"
+import { writeAudit } from "@/lib/audit/log"
 import { getAuthenticatedUser, jsonError } from "@/lib/notifications/http"
 import type {
   PipelineSettingOverride,
@@ -135,6 +136,13 @@ async function loadState(admin: SupabaseClient): Promise<PipelineSettingsRespons
   }
 }
 
+// Значение «до» для журнала: переопределение из БД либо умолчание бэкенда из .env.
+function overrideSnapshot(current: Map<string, unknown>, key: string) {
+  return current.has(key)
+    ? { value: current.get(key) ?? null, source: "override" }
+    : { value: null, source: "env-default" }
+}
+
 export async function GET() {
   try {
     const { admin } = await requireAdmin()
@@ -147,6 +155,7 @@ export async function GET() {
 export async function PUT(request: Request) {
   try {
     const { user, admin } = await requireAdmin()
+    const actor = { id: user.id, email: user.email ?? null }
 
     const body = await request.json().catch(() => null)
     const changes = body?.changes
@@ -167,17 +176,49 @@ export async function PUT(request: Request) {
     const fields = new Map(catalog.fields.map((field) => [field.key, field]))
 
     const updatedAt = new Date().toISOString()
+
+    // Значения «до» читаем до записи: после upsert/delete старых значений в таблице нет.
+    const { data: currentRows, error: currentError } = await admin
+      .from("pipeline_settings")
+      .select("key,value")
+      .in("key", entries.map(([key]) => key))
+    if (currentError) throw currentError
+    const current = new Map<string, unknown>(
+      ((currentRows ?? []) as { key: string; value: unknown }[]).map((row) => [row.key, row.value]),
+    )
     const upserts: { key: string; value: SettingValue; updated_at: string; updated_by: string }[] = []
     const resets: string[] = []
     for (const [key, value] of entries) {
       const field = fields.get(key)
-      if (!field) throw new HttpError(`Неизвестный параметр: ${key}`, 400)
+      if (!field) {
+        await writeAudit(admin, {
+          actor,
+          action: "setting.update",
+          objectType: "setting",
+          objectId: key,
+          result: "error",
+          error: `Неизвестный параметр: ${key}`,
+          request,
+        })
+        throw new HttpError(`Неизвестный параметр: ${key}`, 400)
+      }
       if (value === null) {
         resets.push(key)
         continue
       }
       const problem = validateSettingValue(field, value)
       if (problem) {
+        await writeAudit(admin, {
+          actor,
+          action: "setting.update",
+          objectType: "setting",
+          objectId: key,
+          objectLabel: field.label,
+          details: { value },
+          result: "error",
+          error: problem,
+          request,
+        })
         return NextResponse.json({ error: `«${field.label}»: ${problem}`, field: key }, { status: 400 })
       }
       upserts.push({ key, value: value as SettingValue, updated_at: updatedAt, updated_by: user.id })
@@ -186,10 +227,38 @@ export async function PUT(request: Request) {
     if (upserts.length > 0) {
       const { error } = await admin.from("pipeline_settings").upsert(upserts, { onConflict: "key" })
       if (error) throw error
+      // Журнал пишем после записи: если она не прошла, действия не было.
+      await Promise.all(
+        upserts.map((row) =>
+          writeAudit(admin, {
+            actor,
+            action: "setting.update",
+            objectType: "setting",
+            objectId: row.key,
+            objectLabel: fields.get(row.key)?.label ?? null,
+            details: { before: overrideSnapshot(current, row.key), after: { value: row.value } },
+            request,
+          }),
+        ),
+      )
     }
     if (resets.length > 0) {
       const { error } = await admin.from("pipeline_settings").delete().in("key", resets)
       if (error) throw error
+      // Сброс удаляет строку-переопределение: параметр возвращается к умолчанию бэкенда.
+      await Promise.all(
+        resets.map((key) =>
+          writeAudit(admin, {
+            actor,
+            action: "setting.reset",
+            objectType: "setting",
+            objectId: key,
+            objectLabel: fields.get(key)?.label ?? null,
+            details: { before: overrideSnapshot(current, key), after: null },
+            request,
+          }),
+        ),
+      )
     }
 
     const retentionCutoff = new Date(Date.now() - AGENT_RETENTION_MS).toISOString()

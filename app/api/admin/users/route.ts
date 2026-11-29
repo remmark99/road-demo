@@ -4,6 +4,7 @@ import { moduleNames, partitionModules, withDemoModules } from '@/lib/license-mo
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
+import { denialMessage, writeAudit } from '@/lib/audit/log'
 
 // Create a Supabase client with the Service Role Key to bypass RLS and use Admin Auth methods
 const getAdminSupabase = () => {
@@ -23,8 +24,11 @@ const getAdminSupabase = () => {
     )
 }
 
+// Результат проверки прав: либо отказ, либо актор — он нужен и обработчику, и журналу.
+type AdminGuard = { denial: NextResponse } | { userId: string; actor: { id: string; email: string | null } }
+
 // Ensure the request is coming from an authenticated admin
-const verifyAdmin = async () => {
+const verifyAdmin = async (): Promise<AdminGuard> => {
     const supabase = await createClient()
     const {
         data: { user },
@@ -48,7 +52,7 @@ const verifyAdmin = async () => {
         return { denial: NextResponse.json({ error: 'Нет доступа (требуются права admin)' }, { status: 403 }) }
     }
 
-    return { userId: user.id }
+    return { userId: user.id, actor: { id: user.id, email: user.email ?? null } }
 }
 
 /**
@@ -118,8 +122,8 @@ const validateModules = (modules: unknown): { modules: string[] } | { denial: Ne
 // GET all users (profiles)
 export async function GET() {
     try {
-        const { denial } = await verifyAdmin()
-        if (denial) return denial
+        const guard = await verifyAdmin()
+        if ('denial' in guard) return guard.denial
 
         const adminClient = getAdminSupabase()
 
@@ -148,18 +152,30 @@ export async function GET() {
 // POST create a new user
 export async function POST(request: Request) {
     try {
-        const { denial } = await verifyAdmin()
-        if (denial) return denial
+        const guard = await verifyAdmin()
+        if ('denial' in guard) return guard.denial
+        const { actor } = guard
 
         const body = await request.json()
         const { email, password, modules, role } = body
+        const adminClient = getAdminSupabase()
 
         // Проверяем доступы до создания учётки: иначе отказ по лицензии оставлял бы
         // в auth.users пользователя, которому всё равно ничего не выдали.
         const access = validateModules(modules)
-        if ('denial' in access) return access.denial
-
-        const adminClient = getAdminSupabase()
+        if ('denial' in access) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.create',
+                objectType: 'user',
+                objectLabel: typeof email === 'string' ? email : null,
+                details: { requested_modules: Array.isArray(modules) ? modules : null, role: role || 'user' },
+                result: 'error',
+                error: await denialMessage(access.denial),
+                request,
+            })
+            return access.denial
+        }
 
         // 1. Create the user in Auth
         const { data: authData, error: authError } = await adminClient.auth.admin.createUser({
@@ -169,6 +185,15 @@ export async function POST(request: Request) {
         })
 
         if (authError) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.create',
+                objectType: 'user',
+                objectLabel: typeof email === 'string' ? email : null,
+                result: 'error',
+                error: authError.message,
+                request,
+            })
             return NextResponse.json({ error: authError.message }, { status: 400 })
         }
 
@@ -188,6 +213,19 @@ export async function POST(request: Request) {
             // We don't fail the request completely because the user was created.
         }
 
+        await writeAudit(adminClient, {
+            actor,
+            action: 'user.create',
+            objectType: 'user',
+            objectId: authData.user.id,
+            objectLabel: authData.user.email ?? (typeof email === 'string' ? email : null),
+            details: {
+                after: { role: role || 'user', modules: access.modules },
+                profile_update_error: updateError?.message ?? null,
+            },
+            request,
+        })
+
         return NextResponse.json({ user: authData.user })
     } catch (error: any) {
         return NextResponse.json({ error: error.message }, { status: 500 })
@@ -197,20 +235,49 @@ export async function POST(request: Request) {
 // PUT update an existing user's modules and role
 export async function PUT(request: Request) {
     try {
-        const { denial } = await verifyAdmin()
-        if (denial) return denial
+        const guard = await verifyAdmin()
+        if ('denial' in guard) return guard.denial
+
+        const { actor } = guard
 
         const body = await request.json()
         const { id, modules, role } = body
+        const adminClient = getAdminSupabase()
 
         if (!id) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.update',
+                objectType: 'user',
+                result: 'error',
+                error: 'Missing user ID',
+                request,
+            })
             return NextResponse.json({ error: 'Missing user ID' }, { status: 400 })
         }
 
         const access = validateModules(modules)
-        if ('denial' in access) return access.denial
+        if ('denial' in access) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.update',
+                objectType: 'user',
+                objectId: id,
+                details: { requested_modules: Array.isArray(modules) ? modules : null, role: role || 'user' },
+                result: 'error',
+                error: await denialMessage(access.denial),
+                request,
+            })
+            return access.denial
+        }
 
-        const adminClient = getAdminSupabase()
+        // Снимок «до»: после update старых доступов в профиле уже не останется.
+        const { data: before } = await adminClient
+            .from('profiles')
+            .select('email, role, modules')
+            .eq('id', id)
+            .maybeSingle()
+
         const { data, error } = await adminClient
             .from('profiles')
             .update({
@@ -222,8 +289,32 @@ export async function PUT(request: Request) {
             .single()
 
         if (error) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.update',
+                objectType: 'user',
+                objectId: id,
+                objectLabel: before?.email ?? null,
+                details: { before: before ? { role: before.role, modules: before.modules } : null },
+                result: 'error',
+                error: error.message,
+                request,
+            })
             return NextResponse.json({ error: error.message }, { status: 400 })
         }
+
+        await writeAudit(adminClient, {
+            actor,
+            action: 'user.update',
+            objectType: 'user',
+            objectId: id,
+            objectLabel: data?.email ?? before?.email ?? null,
+            details: {
+                before: before ? { role: before.role, modules: before.modules } : null,
+                after: { role: data?.role ?? (role || 'user'), modules: data?.modules ?? access.modules },
+            },
+            request,
+        })
 
         return NextResponse.json(data)
     } catch (error: any) {
@@ -239,8 +330,9 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // DELETE permanently remove a user account (auth user + cascading profile data)
 export async function DELETE(request: Request) {
     try {
-        const { denial, userId } = await verifyAdmin()
-        if (denial) return denial
+        const guard = await verifyAdmin()
+        if ('denial' in guard) return guard.denial
+        const { userId, actor } = guard
 
         // Accept the target id from a JSON body (like PUT) or a ?id= query parameter.
         let id = ''
@@ -266,12 +358,43 @@ export async function DELETE(request: Request) {
             return NextResponse.json({ error: 'Некорректный идентификатор пользователя' }, { status: 400 })
         }
 
-        // An administrator must never lock themselves out.
+        const adminClient = getAdminSupabase()
+
+        // An admin must never lock themselves out.
         if (id === userId.toLowerCase()) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.delete',
+                objectType: 'user',
+                objectId: id,
+                objectLabel: actor.email,
+                result: 'error',
+                error: 'Нельзя удалить собственную учётную запись',
+                request,
+            })
             return NextResponse.json({ error: 'Нельзя удалить собственную учётную запись' }, { status: 403 })
         }
 
-        const adminClient = getAdminSupabase()
+        // Снимок «до»: после удаления в profiles этих данных уже нет.
+        const { data: before } = await adminClient
+            .from('profiles')
+            .select('email, role, modules')
+            .eq('id', id)
+            .maybeSingle()
+
+        // Отказы удаления тоже попадают в журнал: попытки — часть истории действий.
+        const auditDelete = (result: 'success' | 'error', error?: string) =>
+            writeAudit(adminClient, {
+                actor,
+                action: 'user.delete',
+                objectType: 'user',
+                objectId: id,
+                objectLabel: before?.email ?? null,
+                details: { before: before ? { email: before.email, role: before.role, modules: before.modules } : null },
+                result,
+                error: error ?? null,
+                request,
+            })
 
         const { data: target, error: lookupError } = await adminClient
             .from('profiles')
@@ -281,12 +404,14 @@ export async function DELETE(request: Request) {
 
         if (lookupError) throw lookupError
         if (!target) {
+            await auditDelete('error', 'Пользователь не найден')
             return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 })
         }
 
         // Authoritative self-check: compare the stored id, not the requested text,
         // so another encoding of the same uuid cannot slip past the guard above.
         if (String(target.id).toLowerCase() === userId.toLowerCase()) {
+            await auditDelete('error', 'Нельзя удалить собственную учётную запись')
             return NextResponse.json({ error: 'Нельзя удалить собственную учётную запись' }, { status: 403 })
         }
 
@@ -297,6 +422,7 @@ export async function DELETE(request: Request) {
 
         if (countError) throw countError
         if (target.role === 'admin' && (count ?? 0) <= 1) {
+            await auditDelete('error', 'Нельзя удалить последнего администратора')
             return NextResponse.json({ error: 'Нельзя удалить последнего администратора' }, { status: 409 })
         }
 
@@ -304,11 +430,14 @@ export async function DELETE(request: Request) {
         const { error: deleteError } = await adminClient.auth.admin.deleteUser(id)
         if (deleteError) {
             const status = deleteError.status ?? 0
+            await auditDelete('error', deleteError.message)
             return NextResponse.json(
                 { error: deleteError.message },
                 { status: status >= 400 && status < 500 ? 400 : 500 }
             )
         }
+
+        await auditDelete('success')
 
         return NextResponse.json({ success: true })
     } catch (error: any) {
