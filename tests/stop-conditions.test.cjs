@@ -55,3 +55,62 @@ test('climate is sampled hourly for a week and thinned for long periods', () => 
   assert.equal(climateSampleHours(7 * 24 * H), 1)
   assert.equal(climateSampleHours(31 * 24 * H), 4)
 })
+
+const street = ({ temp = null, tempAge = 5, hum = null, humAge = 5 } = {}) => ({
+  temperature: temp,
+  temperatureTime: temp === null ? null : new Date(T - tempAge * 60_000).toISOString(),
+  humidity: hum,
+  humidityTime: hum === null ? null : new Date(T - humAge * 60_000).toISOString(),
+})
+const delta = { ...norms, tempDeltaEnabled: true, tempDelta: 5, humidityDeltaEnabled: true, humidityDelta: 20 }
+const TEMP_DELTA_ISSUE = 'Температура: холоднее улицы на 5 °C'
+const HUMIDITY_DELTA_ISSUE = 'Влажность: разница с улицей 20 %'
+
+test('delta mode watches only the cold side of the temperature', () => {
+  const at = (indoor, outdoorTemp) => stopConditionAt(series({ climate: [[T - 60_000, indoor, 50]] }), delta, T, { hasCameras: false, street: street({ temp: outdoorTemp }) })
+  // Разница меньше порога — нарушений нет.
+  assert.deepEqual([at(22, 18).level, at(22, 18).issues], ['ok', []])
+  // Ровно порог — уже нарушение.
+  assert.deepEqual([at(13, 18).level, at(13, 18).issues], ['warn', [TEMP_DELTA_ISSUE]])
+  assert.deepEqual(at(12, 18).issues, [TEMP_DELTA_ISSUE])
+  // Теплее улицы — не нарушение, сколько бы градусов ни было: значит, работает обогреватель.
+  assert.deepEqual(at(22, 16).issues, [])
+  assert.deepEqual(at(35, 20).issues, [])
+})
+
+test('humidity delta works in either direction with one number', () => {
+  const at = (indoor, outdoorHumidity) => stopConditionAt(series({ climate: [[T - 60_000, 10, indoor]] }), delta, T, { hasCameras: false, street: street({ hum: outdoorHumidity }) })
+  assert.deepEqual([at(72, 50).level, at(72, 50).issues], ['warn', [HUMIDITY_DELTA_ISSUE]])
+  assert.deepEqual(at(30, 50).issues, [HUMIDITY_DELTA_ISSUE])
+  assert.deepEqual(at(69, 50).issues, [])
+})
+
+test('delta mode falls back to fixed limits when the street value is missing or stale', () => {
+  const noStreet = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false })
+  assert.deepEqual(noStreet.issues, ['Температура вне нормы'])
+  const stale = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 20, tempAge: 61 }) })
+  assert.deepEqual(stale.issues, ['Температура вне нормы'])
+  const fresh = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 33 }) })
+  assert.deepEqual(fresh.issues, [])
+})
+
+test('each metric keeps its own street time: a missing street humidity does not disable temperature', () => {
+  const noHumidity = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 33, hum: null }) })
+  assert.deepEqual(noHumidity.issues, [])
+  const staleHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 95]] }), delta, T, { hasCameras: false, street: street({ temp: 19, hum: 30, humAge: 61 }) })
+  assert.deepEqual(staleHumidity.issues, ['Влажность вне нормы'])
+  const deltaHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 19, hum: 72 }) })
+  assert.deepEqual(deltaHumidity.issues, [HUMIDITY_DELTA_ISSUE])
+})
+
+test('a switched-off delta mode ignores the street reading', () => {
+  const off = { ...delta, tempDeltaEnabled: false, humidityDeltaEnabled: false }
+  const state = stopConditionAt(series({ climate: [[T - 60_000, 22, 50]] }), off, T, { hasCameras: false, street: street({ temp: 16, hum: 90 }) })
+  assert.deepEqual([state.level, state.issues], ['ok', []])
+})
+
+test('delta thresholds come from settings override and backend catalog', () => {
+  const t = resolveThresholds({ sensor_temp_delta_enabled: true, sensor_temp_delta: '7.5' },
+    { sensor_temp_delta_enabled: false, sensor_temp_delta: 10, sensor_humidity_delta_enabled: true, sensor_humidity_delta: 20 })
+  assert.deepEqual([t.tempDeltaEnabled, t.tempDelta, t.humidityDeltaEnabled, t.humidityDelta], [true, 7.5, true, 20])
+})

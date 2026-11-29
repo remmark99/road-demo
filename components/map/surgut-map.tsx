@@ -331,16 +331,19 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
   const [conditionLevels, setConditionLevels] = useState<ConditionLevel[]>([])
   useEffect(() => { if (!showStopConditions) setConditionLevels([]) }, [showStopConditions])
   const conditionTime = selectedTime?.getTime() ?? null
+  // Уличное показание идёт в сравнение только для текущего момента: на исторических
+  // моментах слайдера его нет, и состояние остаётся по нормам.
+  const streetConditionReading = historySnapshot === null ? outdoorTemperature : null
   const stopConditions = useMemo(() => {
     if (!conditionHistory || !busStopsData) return null
     const at = conditionTime ?? Date.now()
     const result = new Map<number, StopCondition>()
     for (const feature of busStopsData.features) {
       const hasCameras = (feature.properties.sensor_data?.total_camera_count ?? 0) > 0
-      result.set(feature.properties.id, stopConditionAt(conditionHistory.stops[feature.properties.id], conditionHistory.thresholds, at, { hasCameras }))
+      result.set(feature.properties.id, stopConditionAt(conditionHistory.stops[feature.properties.id], conditionHistory.thresholds, at, { hasCameras, street: streetConditionReading }))
     }
     return result
-  }, [conditionHistory, busStopsData, conditionTime])
+  }, [conditionHistory, busStopsData, conditionTime, streetConditionReading])
   // Закреплённые карточки остановок: не закрываются при движении слайдера и показывают его момент.
   const [pinnedStops, setPinnedStops] = useState<number[]>([])
   const pinnedPopups = useRef(new Map<number, maplibregl.Popup>())
