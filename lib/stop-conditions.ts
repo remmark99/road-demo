@@ -10,6 +10,8 @@
  * загруженной истории.
  */
 
+import type { OutdoorTemperature } from '@/lib/sokol-temperature'
+
 export type ConditionLevel = 'ok' | 'warn' | 'bad' | 'unknown'
 
 export interface ConditionThresholds {
@@ -19,12 +21,25 @@ export interface ConditionThresholds {
     humidityEnabled: boolean
     humidityMin: number
     humidityMax: number
+    /**
+     * Режим отклонения от улицы вместо норм: у температуры порог односторонний
+     * (в павильоне холоднее улицы на дельту и больше), у влажности одна дельта
+     * на обе стороны. Значение всегда положительное.
+     */
+    tempDeltaEnabled: boolean
+    tempDelta: number
+    humidityDeltaEnabled: boolean
+    humidityDelta: number
 }
 
 /** Значения по умолчанию из бэкенда (src/shared/config.py) — на случай пустого каталога. */
 export const DEFAULT_CONDITION_THRESHOLDS: ConditionThresholds = {
     tempEnabled: true, tempMin: -5, tempMax: 30,
     humidityEnabled: true, humidityMin: 0, humidityMax: 85,
+    // Режим отклонения выключен, пока его не включат в параметрах анализа.
+    // Дельты совпадают с умолчаниями бэкенда (src/shared/config.py).
+    tempDeltaEnabled: false, tempDelta: 5,
+    humidityDeltaEnabled: false, humidityDelta: 20,
 }
 
 export const THRESHOLD_SETTING_KEYS: Record<keyof ConditionThresholds, string> = {
@@ -34,6 +49,10 @@ export const THRESHOLD_SETTING_KEYS: Record<keyof ConditionThresholds, string> =
     humidityEnabled: 'sensor_humidity_alerts_enabled',
     humidityMin: 'sensor_humidity_min',
     humidityMax: 'sensor_humidity_max',
+    tempDeltaEnabled: 'sensor_temp_delta_enabled',
+    tempDelta: 'sensor_temp_delta',
+    humidityDeltaEnabled: 'sensor_humidity_delta_enabled',
+    humidityDelta: 'sensor_humidity_delta',
 }
 
 export const CONDITION_GLASS_CATEGORIES = ['incident', 'glass_break'] as const
@@ -42,6 +61,8 @@ export const CONDITION_GLASS_CATEGORIES = ['incident', 'glass_break'] as const
 export const INCIDENT_WINDOW_MS = 60 * 60_000
 /** Насколько старое показание климата ещё описывает момент. */
 export const CLIMATE_MAX_AGE_MS = 2 * 60 * 60_000
+/** Насколько старое уличное показание ещё описывает текущий момент. */
+export const OUTDOOR_MAX_AGE_MS = 60 * 60_000
 
 /** [время показания, температура, влажность]; null — этого показания в срезе не было. */
 export type ClimatePoint = [number, number | null, number | null]
@@ -95,26 +116,62 @@ function outside(value: number, min: number, max: number) {
     return value < min || value > max
 }
 
+/** Уличное значение годится, только если свежо по своему времени; иначе порог остаётся нормой. */
+function freshOutdoor(value: number | null | undefined, time: string | null | undefined, at: number): number | null {
+    if (typeof value !== 'number' || !Number.isFinite(value) || typeof time !== 'string') return null
+    const measured = Date.parse(time)
+    return Number.isFinite(measured) && at - measured <= OUTDOOR_MAX_AGE_MS ? value : null
+}
+
+/**
+ * Температура: нарушение только когда в павильоне холоднее улицы на дельту или
+ * больше. Теплее улицы — не нарушение: значит, обогреватель работает.
+ */
+function colderThanStreet(indoor: number, outdoor: number | null, delta: number) {
+    return outdoor !== null && delta > 0 && indoor <= outdoor - delta
+}
+
+/** Влажность: одна дельта на обе стороны — и влажнее улицы, и суше. */
+function differsFromStreet(indoor: number, outdoor: number | null, delta: number) {
+    return outdoor !== null && delta > 0 && Math.abs(indoor - outdoor) >= delta
+}
+
+export interface StopConditionOptions {
+    hasCameras: boolean
+    /**
+     * Уличное показание Сокола — только для текущего момента. На исторических
+     * моментах слайдера его не передают, и состояние считается по нормам.
+     */
+    street?: OutdoorTemperature | null
+}
+
 export function stopConditionAt(
     series: StopConditionSeries | undefined,
     thresholds: ConditionThresholds,
     at: number,
-    // Камеры на состояние больше не влияют: параметр оставлен для совместимости вызовов.
-    _options?: { hasCameras: boolean },
+    options?: StopConditionOptions,
 ): StopCondition {
     const issues: string[] = []
     let known = 0
     const climate = series ? climateAt(series.climate, at) : null
     const temperature = climate?.[1] ?? null
     const humidity = climate?.[2] ?? null
+    // Каждая метрика сверяется со своим уличным временем: пропавшая влажность не гасит температуру.
+    const street = options?.street ?? null
+    const streetTemperature = freshOutdoor(street?.temperature, street?.temperatureTime, at)
+    const streetHumidity = freshOutdoor(street?.humidity, street?.humidityTime, at)
 
     if (thresholds.tempEnabled && temperature !== null) {
         known++
-        if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) issues.push('Температура вне нормы')
+        if (thresholds.tempDeltaEnabled && streetTemperature !== null) {
+            if (colderThanStreet(temperature, streetTemperature, thresholds.tempDelta)) issues.push(`Температура: холоднее улицы на ${thresholds.tempDelta} °C`)
+        } else if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) issues.push('Температура вне нормы')
     }
     if (thresholds.humidityEnabled && humidity !== null) {
         known++
-        if (outside(humidity, thresholds.humidityMin, thresholds.humidityMax)) issues.push('Влажность вне нормы')
+        if (thresholds.humidityDeltaEnabled && streetHumidity !== null) {
+            if (differsFromStreet(humidity, streetHumidity, thresholds.humidityDelta)) issues.push(`Влажность: разница с улицей ${thresholds.humidityDelta} %`)
+        } else if (outside(humidity, thresholds.humidityMin, thresholds.humidityMax)) issues.push('Влажность вне нормы')
     }
     // Стекло оцениваем там, где есть контроллер: его выдают свежие показания или само срабатывание.
     const glassAlarm = series?.incidents.some(time => time <= at && at - time < INCIDENT_WINDOW_MS) ?? false
