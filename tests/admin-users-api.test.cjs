@@ -39,7 +39,16 @@ function route({ authenticated = true, role = 'admin', authError = null, profile
         }
         return { data: target ? { id: value, ...target } : null, error: targetError }
     }
+    const auditRows = []
     const service = { from(table) {
+        // Журнал действий (sql/admin_audit_log.sql): маршруты пишут сюда после
+        // успешных действий и отказов.
+        if (table === 'admin_audit_log') return {
+            insert(row) {
+                auditRows.push(row)
+                return { then(resolve) { resolve({ data: null, error: null }) } }
+            },
+        }
         assert.equal(table, 'profiles')
         let lastId = null
         const query = {
@@ -72,7 +81,7 @@ function route({ authenticated = true, role = 'admin', authError = null, profile
             license_id: 'TEST-2026-001', customer: 'Тестовый заказчик', hardware_id: null,
             issued_at: '2026-01-01', expires_at: '2030-01-01', modules: license, max_cameras: 30,
         } },
-        'next/server': { NextResponse: { json: (body, options = {}) => ({ status: 200, body, ...options }) } },
+        'next/server': { NextResponse: { json: (body, options = {}) => ({ status: 200, body, clone: () => ({ json: async () => body }), ...options }) } },
         'next/headers': { cookies: async () => ({ getAll: () => cookies, set() {} }) },
         '@supabase/ssr': { createServerClient(url, key, options) {
             assert.equal(url, env.SUPABASE_INTERNAL_URL)
@@ -107,7 +116,7 @@ function route({ authenticated = true, role = 'admin', authError = null, profile
         return module.exports
     }
     return {
-        ...load('app/api/admin/users/route.ts'), calls, deletes, writes, accounts,
+        ...load('app/api/admin/users/route.ts'), calls, deletes, writes, accounts, auditRows,
         payloadRequest: (payload) => ({ url: 'http://localhost/api/admin/users', async json() { calls.bodies++; return payload } }),
         request: { async json() { calls.bodies++; throw new Error('Stopped after authorization; no write requested') } },
         writeRequest: (id) => ({ url: 'http://localhost/api/admin/users', async json() { calls.bodies++; return { id } } }),
@@ -397,4 +406,88 @@ test('demo modules are assignable because /api/license reports them too', async 
     }))
     assert.equal(response.status, 200)
     assert.deepEqual(api.writes[0].modules, ['stops', 'roads', 'parks'])
+})
+
+// Журнал действий (sql/admin_audit_log.sql): маршруты пишут в него и на успех,
+// и на отказ — иначе по журналу нельзя понять, кто пытался, но не смог.
+test('POST journals the created account', async () => {
+    const api = route({ license: CUSTOMER_LICENSE })
+    const response = await api.POST(api.payloadRequest({
+        email: 'new@example.test',
+        password: 'secret1',
+        modules: ['stops'],
+        role: 'user',
+    }))
+
+    assert.equal(response.status, 200)
+    assert.equal(api.auditRows.length, 1)
+    const [row] = api.auditRows
+    assert.equal(row.action, 'user.create')
+    assert.equal(row.object_type, 'user')
+    assert.equal(row.object_id, CREATED_ID)
+    assert.equal(row.object_label, 'new@example.test')
+    assert.equal(row.actor_id, SELF_ID)
+    assert.equal(row.result, 'success')
+    assert.deepEqual(row.details.after, { role: 'user', modules: ['stops'] })
+})
+
+test('a refused account creation is journalled with the same reason the client got', async () => {
+    const api = route({ license: CUSTOMER_LICENSE })
+    const response = await api.POST(api.payloadRequest({
+        email: 'new@example.test',
+        password: 'secret1',
+        modules: ['roads'],
+        role: 'user',
+    }))
+
+    assert.equal(response.status, 403)
+    assert.equal(api.auditRows.length, 1)
+    assert.equal(api.auditRows[0].action, 'user.create')
+    assert.equal(api.auditRows[0].result, 'error')
+    assert.equal(api.auditRows[0].error, response.body.error)
+})
+
+test('PUT journals the changed account with a before/after snapshot', async () => {
+    const api = route({ target: { role: 'user', modules: ['stops'] }, targetId: OTHER_ID, license: CUSTOMER_LICENSE })
+    const response = await api.PUT(api.payloadRequest({ id: OTHER_ID, modules: [], role: 'user' }))
+
+    assert.equal(response.status, 200)
+    assert.equal(api.auditRows.length, 1)
+    const [row] = api.auditRows
+    assert.equal(row.action, 'user.update')
+    assert.equal(row.object_id, OTHER_ID)
+    assert.equal(row.result, 'success')
+    assert.ok(row.details.before)
+    assert.ok(row.details.after)
+})
+
+test('DELETE journals the removed account with the profile it had', async () => {
+    const api = route({
+        target: { id: OTHER_ID, role: 'user', modules: ['stops'], email: 'other@example.test' },
+        targetId: OTHER_ID,
+        elevatedCount: 2,
+    })
+    const response = await api.DELETE(api.writeRequest(OTHER_ID))
+
+    assert.equal(response.status, 200)
+    assert.equal(api.deletes.length, 1)
+    assert.equal(api.auditRows.length, 1)
+    const [row] = api.auditRows
+    assert.equal(row.action, 'user.delete')
+    assert.equal(row.object_id, OTHER_ID)
+    assert.equal(row.object_label, 'other@example.test')
+    assert.equal(row.result, 'success')
+    assert.deepEqual(row.details.before, { email: 'other@example.test', role: 'user', modules: ['stops'] })
+})
+
+test('a refused account deletion is journalled as well', async () => {
+    const api = route({ target: { role: 'admin' }, targetId: ELEVATED_ID, elevatedCount: 1 })
+    const response = await api.DELETE(api.writeRequest(ELEVATED_ID))
+
+    assert.equal(response.status, 409)
+    assert.equal(api.deletes.length, 0)
+    assert.equal(api.auditRows.length, 1)
+    assert.equal(api.auditRows[0].action, 'user.delete')
+    assert.equal(api.auditRows[0].result, 'error')
+    assert.equal(api.auditRows[0].error, 'Нельзя удалить последнего администратора')
 })
