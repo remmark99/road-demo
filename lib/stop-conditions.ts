@@ -22,9 +22,10 @@ export interface ConditionThresholds {
     humidityMin: number
     humidityMax: number
     /**
-     * Режим отклонения от улицы вместо норм: у температуры порог односторонний
-     * (в павильоне холоднее улицы на дельту и больше), у влажности одна дельта
-     * на обе стороны. Значение всегда положительное.
+     * Режим отклонения от улицы вместо норм: у температуры это минимальная
+     * разница в пользу павильона — теплее улицы меньше чем на дельту уже
+     * нарушение, — у влажности одна дельта на обе стороны. Значение всегда
+     * положительное.
      */
     tempDeltaEnabled: boolean
     tempDelta: number
@@ -124,11 +125,13 @@ function freshOutdoor(value: number | null | undefined, time: string | null | un
 }
 
 /**
- * Температура: нарушение только когда в павильоне холоднее улицы на дельту или
- * больше. Теплее улицы — не нарушение: значит, обогреватель работает.
+ * Температура: нарушение, когда павильон теплее улицы меньше чем на дельту —
+ * обогреватель не справляется. Холоднее улицы павильон не бывает, поэтому
+ * «холоднее» здесь ничего не значит: смотрим на недостаток тепла, а не на холод.
+ * Ровно на дельте ещё считается, что греет.
  */
-function colderThanStreet(indoor: number, outdoor: number | null, delta: number) {
-    return outdoor !== null && delta > 0 && indoor <= outdoor - delta
+function notWarmEnough(indoor: number, outdoor: number | null, delta: number) {
+    return outdoor !== null && delta > 0 && indoor - outdoor < delta
 }
 
 /** Влажность: одна дельта на обе стороны — и влажнее улицы, и суше. */
@@ -164,7 +167,7 @@ export function stopConditionAt(
     if (thresholds.tempEnabled && temperature !== null) {
         known++
         if (thresholds.tempDeltaEnabled && streetTemperature !== null) {
-            if (colderThanStreet(temperature, streetTemperature, thresholds.tempDelta)) issues.push(`Температура: холоднее улицы на ${thresholds.tempDelta} °C`)
+            if (notWarmEnough(temperature, streetTemperature, thresholds.tempDelta)) issues.push(`Температура: теплее улицы меньше чем на ${thresholds.tempDelta} °C`)
         } else if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) issues.push('Температура вне нормы')
     }
     if (thresholds.humidityEnabled && humidity !== null) {
