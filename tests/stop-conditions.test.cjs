@@ -63,18 +63,21 @@ const street = ({ temp = null, tempAge = 5, hum = null, humAge = 5 } = {}) => ({
   humidityTime: hum === null ? null : new Date(T - humAge * 60_000).toISOString(),
 })
 const delta = { ...norms, tempDeltaEnabled: true, tempDelta: 5, humidityDeltaEnabled: true, humidityDelta: 20 }
-const TEMP_DELTA_ISSUE = 'Температура: холоднее улицы на 5 °C'
+const TEMP_DELTA_ISSUE = 'Температура: теплее улицы меньше чем на 5 °C'
 const HUMIDITY_DELTA_ISSUE = 'Влажность: разница с улицей 20 %'
 
-test('delta mode watches only the cold side of the temperature', () => {
+test('delta mode asks whether the stop is still warm enough for its street', () => {
   const at = (indoor, outdoorTemp) => stopConditionAt(series({ climate: [[T - 60_000, indoor, 50]] }), delta, T, { hasCameras: false, street: street({ temp: outdoorTemp }) })
-  // Разница меньше порога — нарушений нет.
-  assert.deepEqual([at(22, 18).level, at(22, 18).issues], ['ok', []])
-  // Ровно порог — уже нарушение.
-  assert.deepEqual([at(13, 18).level, at(13, 18).issues], ['warn', [TEMP_DELTA_ISSUE]])
-  assert.deepEqual(at(12, 18).issues, [TEMP_DELTA_ISSUE])
-  // Теплее улицы — не нарушение, сколько бы градусов ни было: значит, работает обогреватель.
-  assert.deepEqual(at(22, 16).issues, [])
+  // Улица −20, дельта 5: павильон обязан быть не холоднее −15, то есть теплее улицы минимум на 5.
+  assert.deepEqual([at(-14, -20).level, at(-14, -20).issues], ['ok', []])
+  // Ровно на дельте ещё считается, что греет.
+  assert.deepEqual([at(-15, -20).level, at(-15, -20).issues], ['ok', []])
+  // Теплее улицы меньше чем на дельту — обогреватель не справляется.
+  assert.deepEqual([at(-16, -20).level, at(-16, -20).issues], ['warn', [TEMP_DELTA_ISSUE]])
+  assert.deepEqual(at(-18, -20).issues, [TEMP_DELTA_ISSUE])
+  // Павильон холоднее улицы не бывает, но и такие показания — то же нарушение: тепла нет вовсе.
+  assert.deepEqual(at(-21, -20).issues, [TEMP_DELTA_ISSUE])
+  // Много тепла — не нарушение, сколько бы градусов ни было.
   assert.deepEqual(at(35, 20).issues, [])
 })
 
@@ -90,16 +93,16 @@ test('delta mode falls back to fixed limits when the street value is missing or 
   assert.deepEqual(noStreet.issues, ['Температура вне нормы'])
   const stale = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 20, tempAge: 61 }) })
   assert.deepEqual(stale.issues, ['Температура вне нормы'])
-  const fresh = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 33 }) })
+  const fresh = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 30 }) })
   assert.deepEqual(fresh.issues, [])
 })
 
 test('each metric keeps its own street time: a missing street humidity does not disable temperature', () => {
-  const noHumidity = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 33, hum: null }) })
+  const noHumidity = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 30, hum: null }) })
   assert.deepEqual(noHumidity.issues, [])
-  const staleHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 95]] }), delta, T, { hasCameras: false, street: street({ temp: 19, hum: 30, humAge: 61 }) })
+  const staleHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 95]] }), delta, T, { hasCameras: false, street: street({ temp: 15, hum: 30, humAge: 61 }) })
   assert.deepEqual(staleHumidity.issues, ['Влажность вне нормы'])
-  const deltaHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 19, hum: 72 }) })
+  const deltaHumidity = stopConditionAt(series({ climate: [[T - 60_000, 20, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 15, hum: 72 }) })
   assert.deepEqual(deltaHumidity.issues, [HUMIDITY_DELTA_ISSUE])
 })
 
