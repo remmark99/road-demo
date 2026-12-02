@@ -230,6 +230,7 @@ export function SurgutMap({ selectedTime, statusOverride, hoveredSegmentId, onHo
   const [hoveredCamera, setHoveredCamera] = useState<Camera | null>(null)
   const [showAllFov, setShowAllFov] = useMapPreference("showAllFov", false)
   const [mapLoaded, setMapLoaded] = useState(false)
+  const [mapError, setMapError] = useState<string | null>(null)
   const [mapStyle, setMapStyle] = useState<Awaited<ReturnType<typeof loadMapStyle>> | null>(null)
   const [roadsData, setRoadsData] = useState<RoadsGeoJSON | null>(null)
   const [liveBusStopsData, setBusStopsData] = useState<BusStopsGeoJSON | null>(null)
@@ -1578,17 +1579,27 @@ export function SurgutMap({ selectedTime, statusOverride, hoveredSegmentId, onHo
   useEffect(() => {
     if (!mapContainer.current || map.current || !mapStyle) return
 
-    map.current = new maplibregl.Map({
-      container: mapContainer.current,
-      style: mapStyle,
-      center: [city.lng, city.lat],
-      zoom: city.zoom,
-      // Подложка скачана только на прямоугольник вокруг Сургута — за его
-      // границами тайлов нет, поэтому туда и не пускаем.
-      maxBounds: MAP_MAX_BOUNDS,
-      minZoom: MIN_ZOOM,
-      maxZoom: MAX_ZOOM
-    })
+    // MapLibre кидает синхронно, если браузер не даёт WebGL-контекст
+    // (Firefox: FEATURE_FAILURE_EGL_NO_CONFIG / EXHAUSTED_DRIVERS). Без перехвата
+    // исключение уходит в глобальный error boundary Next и страница целиком
+    // заменяется на "Application error: a client-side exception has occurred".
+    try {
+      map.current = new maplibregl.Map({
+        container: mapContainer.current,
+        style: mapStyle,
+        center: [city.lng, city.lat],
+        zoom: city.zoom,
+        // Подложка скачана только на прямоугольник вокруг Сургута — за его
+        // границами тайлов нет, поэтому туда и не пускаем.
+        maxBounds: MAP_MAX_BOUNDS,
+        minZoom: MIN_ZOOM,
+        maxZoom: MAX_ZOOM
+      })
+    } catch (error) {
+      console.error("MapLibre: не удалось создать карту", error)
+      setMapError(error instanceof Error ? error.message : String(error))
+      return
+    }
 
     map.current.addControl(new maplibregl.NavigationControl(), "top-right")
 
@@ -2500,6 +2511,19 @@ export function SurgutMap({ selectedTime, statusOverride, hoveredSegmentId, onHo
   return (
     <>
       <div ref={mapContainer} className="w-full h-full rounded-lg" />
+
+      {mapError && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/85 p-6 text-center">
+          <div className="max-w-md space-y-2">
+            <p className="font-medium">Карта недоступна: браузер не может создать WebGL-контекст</p>
+            <p className="text-sm text-muted-foreground">
+              Включите аппаратное ускорение (Firefox: about:config → webgl.force-enabled = true),
+              обновите драйвер видеокарты или откройте страницу в другом браузере.
+            </p>
+            <p className="text-xs text-muted-foreground break-words opacity-70">{mapError}</p>
+          </div>
+        </div>
+      )}
 
       {/* Map Controls */}
       <div className="absolute top-4 left-4 z-10 flex flex-col items-start gap-2">
