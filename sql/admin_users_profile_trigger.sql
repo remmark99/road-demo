@@ -55,15 +55,6 @@ create trigger on_auth_user_created
 
 commit;
 
--- B. Ремонт уже созданных учёток: в auth.users есть, профиля нет (замер 29.11.2026 —
---    16 таких учёток + matvey@vandalism.ru). Модули — операторские, ["stops"].
---    Если для этих людей набор другой, поменяйте массив до запуска.
-insert into public.profiles (id, email, role, modules)
-select u.id, u.email, 'user', array['stops']::text[]
-  from auth.users u
- where not exists (select 1 from public.profiles p where p.id = u.id)
-on conflict (id) do nothing;
-
 \echo ==AFTER: триггер на auth.users==
 select tgname from pg_trigger t
   join pg_class c on c.oid = t.tgrelid
