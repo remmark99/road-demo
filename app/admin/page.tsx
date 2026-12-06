@@ -2,12 +2,13 @@
 
 import { useState, useEffect } from "react"
 import { Navigation } from "@/components/navigation"
-import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, Camera, SlidersHorizontal } from "lucide-react"
+import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, Camera, SlidersHorizontal, ScrollText } from "lucide-react"
 import { useModuleAccess } from "@/components/providers/module-context"
 import { createClient } from "@/lib/supabase/client"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { CamerasTab } from "@/components/admin/cameras-tab"
 import { PipelineSettingsTab } from "@/components/admin/pipeline-settings-tab"
+import { AuditLogTab } from "@/components/admin/audit-log-tab"
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -301,6 +302,10 @@ export default function AdminPage() {
                             <SlidersHorizontal className="h-4 w-4" />
                             Параметры анализа
                         </TabsTrigger>
+                        <TabsTrigger value="audit" className="gap-2">
+                            <ScrollText className="h-4 w-4" />
+                            Журнал действий
+                        </TabsTrigger>
                     </TabsList>
 
                     <TabsContent value="licenses"><LicensePanel admin /></TabsContent>
@@ -462,6 +467,10 @@ export default function AdminPage() {
 
                     <TabsContent value="pipeline" className="mt-6">
                         <PipelineSettingsTab />
+                    </TabsContent>
+
+                    <TabsContent value="audit" className="mt-6">
+                        <AuditLogTab />
                     </TabsContent>
                 </Tabs>
             </div>
