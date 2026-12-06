@@ -1,39 +1,82 @@
-const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { createStopClusterList } = require('../components/map/stop-cluster-list.ts')
+const { after, test } = require('node:test')
+const { JSDOM } = require('jsdom')
+const { act, createElement } = require('react')
+require('tsx/cjs')
+const { StopClusterList } = require('../components/map/stop-cluster-list.tsx')
 
-// Also runs against a browser DOM: only this Node harness supplies elements.
-class Element extends EventTarget {
-  children = []
-  attrs = {}
-  append(...children) { this.children.push(...children) }
-  setAttribute(key, value) { this.attrs[key] = value }
+const dom = new JSDOM()
+globalThis.window = dom.window
+globalThis.document = dom.window.document
+globalThis.IS_REACT_ACT_ENVIRONMENT = true
+const { createRoot } = require('react-dom/client')
+after(() => dom.window.close())
+
+function renderList(t, stops, onSelect = () => {}) {
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  t.after(() => {
+    act(() => root.unmount())
+    container.remove()
+  })
+  act(() => root.render(createElement(StopClusterList, { stops, onSelect })))
+  return container
 }
 
-test('coincident stops keep distinct addresses, IDs, status markers and click targets', t => {
-  const original = globalThis.document
-  t.after(() => { if (original) globalThis.document = original; else delete globalThis.document })
-  globalThis.document = { createElement: () => new Element() }
-  const stops = [
-    { name: 'Сквер', address: 'Мира, 1', id: 12, has_equipment: false },
-    { name: 'Сквер', address: 'Мира, 2', id: 18, incident: true },
-    { name: '<Юг>', id: 20, activity_status: 'active' },
-    { id: 31, activity_status: 'partial' },
-    { id: 42 },
-  ]
-  const selected = []
-  const [heading, list] = createStopClusterList(stops, stop => selected.push(stop.id)).children
-  assert.equal(heading.textContent, 'Остановки (5):')
-  const colors = ['blue-500', 'red-500', 'green-500', 'yellow-500', 'gray-400']
-  list.children.forEach((row, i) => {
-    const stop = stops[i]
-    assert.equal(row.type, 'button')
-    const [dot, text] = row.children
-    assert.ok(dot.className.split(' ').includes(`bg-${colors[i]}`))
-    assert.equal(text.children[0].textContent, stop.name || 'Остановка')
-    assert.equal(text.children[1].textContent, [stop.address, `ID: ${stop.id}`].filter(Boolean).join(' · '))
-  })
-  list.children[1].dispatchEvent(new Event('click'))
-  list.children[0].dispatchEvent(new Event('click'))
-  assert.deepEqual(selected, [18, 12])
+function stop(id, props = {}) {
+  return { id, name: null, address: null, description: null, ...props }
+}
+
+function buttonFor(container, id) {
+  const idLabel = new RegExp(`ID:\\s*${id}\\b`)
+  const matches = [...container.querySelectorAll('button')].filter(b => idLabel.test(b.textContent))
+  assert.equal(matches.length, 1, `Expected one stop button showing ID: ${id}`)
+  return matches[0]
+}
+
+const first = stop(12, { name: 'Сквер', address: 'Мира, 1' })
+const second = stop(120, { name: 'Сквер', address: 'Мира, 2' })
+
+test('shows the count and distinguishes same-name stops by address and ID', t => {
+  const list = renderList(t, [first, second])
+  assert.match(list.textContent, /Остановки \(2\)/)
+  assert.equal(list.querySelectorAll('button').length, 2)
+  for (const item of [first, second]) {
+    const row = buttonFor(list, item.id)
+    assert.ok(row.textContent.includes(item.name))
+    assert.ok(row.textContent.includes(item.address), `Missing address for ID: ${item.id}`)
+  }
 })
+
+test('clicking each same-name stop selects its original object exactly once', t => {
+  const selected = []
+  const list = renderList(t, [first, second], item => selected.push(item))
+  for (const item of [second, first]) {
+    act(() => buttonFor(list, item.id).click())
+  }
+  assert.equal(selected.length, 2)
+  assert.equal(selected[0], second)
+  assert.equal(selected[1], first)
+})
+
+test('renders markup-like names literally and labels unnamed stops', t => {
+  const name = '<b>Юг</b> & Север'
+  const list = renderList(t, [stop(20, { name }), stop(31)])
+  const named = buttonFor(list, 20)
+  assert.ok(named.textContent.includes(name))
+  assert.equal(named.querySelector('b'), null)
+  assert.match(buttonFor(list, 31).textContent, /Остановка/)
+})
+
+for (const [status, sensor_data, color] of [
+  ['no equipment', { has_equipment: false, incident: true }, 'bg-blue-500'],
+  ['incident', { has_equipment: true, incident: true, activity_status: 'active' }, 'bg-red-500'],
+  ['active', { has_equipment: true, activity_status: 'active' }, 'bg-green-500'],
+  ['partial', { has_equipment: true, activity_status: 'partial' }, 'bg-yellow-500'],
+  ['inactive', { has_equipment: true, activity_status: 'inactive' }, 'bg-gray-400'],
+]) {
+  test(`${status} stop shows a ${color} marker`, t => {
+    const list = renderList(t, [stop(42, { sensor_data })])
+    assert.ok(buttonFor(list, 42).querySelector(`.${color}`), `Expected ${color}`)
+  })
+}
