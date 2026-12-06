@@ -62,23 +62,34 @@ const street = ({ temp = null, tempAge = 5, hum = null, humAge = 5 } = {}) => ({
   humidity: hum,
   humidityTime: hum === null ? null : new Date(T - humAge * 60_000).toISOString(),
 })
-const delta = { ...norms, tempDeltaEnabled: true, tempDelta: 5, humidityDeltaEnabled: true, humidityDelta: 20 }
-const TEMP_DELTA_ISSUE = 'Температура: теплее улицы меньше чем на 5 °C'
+const delta = { ...norms, tempDeltaEnabled: true, tempDelta: 5, tempDeltaMax: 30, humidityDeltaEnabled: true, humidityDelta: 20 }
+const TEMP_DELTA_LOW_ISSUE = 'Температура: теплее улицы меньше чем на 5 °C'
+const TEMP_DELTA_HIGH_ISSUE = 'Температура: теплее улицы больше чем на 30 °C'
 const HUMIDITY_DELTA_ISSUE = 'Влажность: разница с улицей 20 %'
 
-test('delta mode asks whether the stop is still warm enough for its street', () => {
-  const at = (indoor, outdoorTemp) => stopConditionAt(series({ climate: [[T - 60_000, indoor, 50]] }), delta, T, { hasCameras: false, street: street({ temp: outdoorTemp }) })
-  // Улица −20, дельта 5: павильон обязан быть не холоднее −15, то есть теплее улицы минимум на 5.
+test('delta mode evaluates independent lower and upper temperature bounds relative to street', () => {
+  const at = (indoor, outdoorTemp, over = {}) =>
+    stopConditionAt(
+      series({ climate: [[T - 60_000, indoor, 50]] }),
+      { ...delta, ...over },
+      T,
+      { hasCameras: false, street: street({ temp: outdoorTemp }) },
+    )
+  // Улица −20, нижняя дельта 5, верхняя 30: норма от −15 до +10 включительно.
   assert.deepEqual([at(-14, -20).level, at(-14, -20).issues], ['ok', []])
-  // Ровно на дельте ещё считается, что греет.
   assert.deepEqual([at(-15, -20).level, at(-15, -20).issues], ['ok', []])
-  // Теплее улицы меньше чем на дельту — обогреватель не справляется.
-  assert.deepEqual([at(-16, -20).level, at(-16, -20).issues], ['warn', [TEMP_DELTA_ISSUE]])
-  assert.deepEqual(at(-18, -20).issues, [TEMP_DELTA_ISSUE])
-  // Павильон холоднее улицы не бывает, но и такие показания — то же нарушение: тепла нет вовсе.
-  assert.deepEqual(at(-21, -20).issues, [TEMP_DELTA_ISSUE])
-  // Много тепла — не нарушение, сколько бы градусов ни было.
-  assert.deepEqual(at(35, 20).issues, [])
+  assert.deepEqual([at(10, -20).level, at(10, -20).issues], ['ok', []])
+  // Недостаточный нагрев (ниже нижней границы)
+  assert.deepEqual([at(-16, -20).level, at(-16, -20).issues], ['warn', [TEMP_DELTA_LOW_ISSUE]])
+  assert.deepEqual(at(-21, -20).issues, [TEMP_DELTA_LOW_ISSUE])
+  // Превышение верхней границы (высокая температура, не пожар)
+  assert.deepEqual([at(11, -20).level, at(11, -20).issues], ['warn', [TEMP_DELTA_HIGH_ISSUE]])
+  // Каждая граница отключается нулём независимо
+  assert.deepEqual(at(55, 20, { tempDeltaMax: 0 }).issues, [])
+  assert.deepEqual(at(-25, -20, { tempDelta: 0 }).issues, [])
+  assert.deepEqual(at(11, -20, { tempDelta: 0 }).issues, [TEMP_DELTA_HIGH_ISSUE])
+  // Перекрещенные границы не зажигают ложных нарушений
+  assert.deepEqual(at(0, -20, { tempDelta: 25, tempDeltaMax: 10 }).issues, [])
 })
 
 test('humidity delta works in either direction with one number', () => {
@@ -88,13 +99,15 @@ test('humidity delta works in either direction with one number', () => {
   assert.deepEqual(at(69, 50).issues, [])
 })
 
-test('delta mode falls back to fixed limits when the street value is missing or stale', () => {
+test('temperature delta is not evaluated when fresh street temperature is missing or stale', () => {
   const noStreet = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false })
-  assert.deepEqual(noStreet.issues, ['Температура вне нормы'])
+  assert.deepEqual(noStreet.issues, [])
   const stale = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 20, tempAge: 61 }) })
-  assert.deepEqual(stale.issues, ['Температура вне нормы'])
-  const fresh = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 30 }) })
-  assert.deepEqual(fresh.issues, [])
+  assert.deepEqual(stale.issues, [])
+  const freshOk = stopConditionAt(series({ climate: [[T - 60_000, 35, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 10 }) })
+  assert.deepEqual(freshOk.issues, [])
+  const freshTooHot = stopConditionAt(series({ climate: [[T - 60_000, 45, 50]] }), delta, T, { hasCameras: false, street: street({ temp: 10 }) })
+  assert.deepEqual(freshTooHot.issues, [TEMP_DELTA_HIGH_ISSUE])
 })
 
 test('each metric keeps its own street time: a missing street humidity does not disable temperature', () => {
@@ -113,7 +126,12 @@ test('a switched-off delta mode ignores the street reading', () => {
 })
 
 test('delta thresholds come from settings override and backend catalog', () => {
-  const t = resolveThresholds({ sensor_temp_delta_enabled: true, sensor_temp_delta: '7.5' },
-    { sensor_temp_delta_enabled: false, sensor_temp_delta: 10, sensor_humidity_delta_enabled: true, sensor_humidity_delta: 20 })
-  assert.deepEqual([t.tempDeltaEnabled, t.tempDelta, t.humidityDeltaEnabled, t.humidityDelta], [true, 7.5, true, 20])
+  const t = resolveThresholds(
+    { sensor_temp_delta_enabled: true, sensor_temp_delta: '7.5', sensor_temp_delta_max: '28' },
+    { sensor_temp_delta_enabled: false, sensor_temp_delta: 10, sensor_temp_delta_max: 35, sensor_humidity_delta_enabled: true, sensor_humidity_delta: 20 },
+  )
+  assert.deepEqual(
+    [t.tempDeltaEnabled, t.tempDelta, t.tempDeltaMax, t.humidityDeltaEnabled, t.humidityDelta],
+    [true, 7.5, 28, true, 20],
+  )
 })

@@ -22,13 +22,13 @@ export interface ConditionThresholds {
     humidityMin: number
     humidityMax: number
     /**
-     * Режим отклонения от улицы вместо норм: у температуры это минимальная
-     * разница в пользу павильона — теплее улицы меньше чем на дельту уже
-     * нарушение, — у влажности одна дельта на обе стороны. Значение всегда
-     * положительное.
+     * Режим отклонения от улицы вместо строгих норм: у температуры независимые
+     * нижняя и верхняя границы «павильон − улица» (0 отключает соответствующую
+     * границу), у влажности одна симметричная дельта.
      */
     tempDeltaEnabled: boolean
     tempDelta: number
+    tempDeltaMax: number
     humidityDeltaEnabled: boolean
     humidityDelta: number
 }
@@ -39,7 +39,7 @@ export const DEFAULT_CONDITION_THRESHOLDS: ConditionThresholds = {
     humidityEnabled: true, humidityMin: 0, humidityMax: 85,
     // Режим отклонения выключен, пока его не включат в параметрах анализа.
     // Дельты совпадают с умолчаниями бэкенда (src/shared/config.py).
-    tempDeltaEnabled: false, tempDelta: 5,
+    tempDeltaEnabled: false, tempDelta: 5, tempDeltaMax: 30,
     humidityDeltaEnabled: false, humidityDelta: 20,
 }
 
@@ -52,6 +52,7 @@ export const THRESHOLD_SETTING_KEYS: Record<keyof ConditionThresholds, string> =
     humidityMax: 'sensor_humidity_max',
     tempDeltaEnabled: 'sensor_temp_delta_enabled',
     tempDelta: 'sensor_temp_delta',
+    tempDeltaMax: 'sensor_temp_delta_max',
     humidityDeltaEnabled: 'sensor_humidity_delta_enabled',
     humidityDelta: 'sensor_humidity_delta',
 }
@@ -134,6 +135,10 @@ function notWarmEnough(indoor: number, outdoor: number | null, delta: number) {
     return outdoor !== null && delta > 0 && indoor - outdoor < delta
 }
 
+function tooHotForStreet(indoor: number, outdoor: number | null, deltaMax: number) {
+    return outdoor !== null && deltaMax > 0 && indoor - outdoor > deltaMax
+}
+
 /** Влажность: одна дельта на обе стороны — и влажнее улицы, и суше. */
 function differsFromStreet(indoor: number, outdoor: number | null, delta: number) {
     return outdoor !== null && delta > 0 && Math.abs(indoor - outdoor) >= delta
@@ -166,9 +171,23 @@ export function stopConditionAt(
 
     if (thresholds.tempEnabled && temperature !== null) {
         known++
-        if (thresholds.tempDeltaEnabled && streetTemperature !== null) {
-            if (notWarmEnough(temperature, streetTemperature, thresholds.tempDelta)) issues.push(`Температура: теплее улицы меньше чем на ${thresholds.tempDelta} °C`)
-        } else if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) issues.push('Температура вне нормы')
+        if (thresholds.tempDeltaEnabled) {
+            // При отсутствии свежего уличного значения дельту температуры не оцениваем
+            // (как и в src/controller/sensor_thresholds.py).
+            const crossed =
+                thresholds.tempDelta > 0 &&
+                thresholds.tempDeltaMax > 0 &&
+                thresholds.tempDelta >= thresholds.tempDeltaMax
+            if (streetTemperature !== null && !crossed) {
+                if (notWarmEnough(temperature, streetTemperature, thresholds.tempDelta)) {
+                    issues.push(`Температура: теплее улицы меньше чем на ${thresholds.tempDelta} °C`)
+                } else if (tooHotForStreet(temperature, streetTemperature, thresholds.tempDeltaMax)) {
+                    issues.push(`Температура: теплее улицы больше чем на ${thresholds.tempDeltaMax} °C`)
+                }
+            }
+        } else if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) {
+            issues.push('Температура вне нормы')
+        }
     }
     if (thresholds.humidityEnabled && humidity !== null) {
         known++
