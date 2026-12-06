@@ -23,6 +23,7 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
     'user.create',
     'user.update',
     'user.delete',
+    'user.password_reset',
     'setting.update',
     'setting.reset',
 ]
@@ -31,6 +32,7 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'user.create': 'Создание пользователя',
     'user.update': 'Изменение пользователя',
     'user.delete': 'Удаление пользователя',
+    'user.password_reset': 'Сброс пароля пользователя',
     'setting.update': 'Изменение параметра',
     'setting.reset': 'Сброс параметра',
 }
@@ -245,6 +247,12 @@ export function formatAuditChange(row: Pick<AuditLogRow, 'action' | 'object_type
         const before = details.before ? formatUserState(details.before) : '—'
         const after = row.result === 'success' ? 'Удалён' : 'Не удалён'
         return { before, after, summary: before !== '—' ? `${before} → ${after}` : after }
+    }
+
+    if (row.action === 'user.password_reset') {
+        const before = 'Старый пароль (скрыт)'
+        const after = row.result === 'success' ? 'Задан новый пароль' : 'Не изменён'
+        return { before, after, summary: after }
     }
 
     // user.update и прочие действия над аккаунтом
