@@ -2854,7 +2854,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                     </PopoverContent>
                   </Popover>
                 </div>
-                {(heatmapData || occupancyData) && (
+                {((heatmapMode === "safety" && heatmapData) || heatmapLayer.occupancyCaption) && (
                   <div className="text-xs text-muted-foreground pl-6 -mt-1">
                     {heatmapMode === "safety" && heatmapData
                       ? `${heatmapLayer.total} событий за ${heatmapTimeWindow} ч${heatmapAt !== null ? ` до ${new Date(heatmapAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`

@@ -33,9 +33,9 @@ export function buildStopHeatmapLayer(stops: BusStopsGeoJSON['features'], result
     properties: { busStopId: stop.properties.id, weight: value / maximum },
   }))
   let occupancyCaption = null
-  if (result?.status === 'occupancy') {
-    occupancyCaption = features.length ? 'Загруженность по датчикам пассажиропотока'
-      : hasMeasuredZero ? 'По замерам на выбранных остановках за этот период пассажиров не было'
+  if (result?.status === 'occupancy' && features.length === 0) {
+    occupancyCaption = hasMeasuredZero
+      ? 'По замерам на выбранных остановках за этот период пассажиров не было'
       : 'Нет замеров для выбранных остановок за этот период'
   }
   return { features, total, occupancyCaption }
