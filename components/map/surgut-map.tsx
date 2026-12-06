@@ -19,7 +19,8 @@ import { fetchCameras } from "@/lib/api/cameras"
 import { fetchRoadsGeoJSON, HIGHWAY_CONFIG, type RoadsGeoJSON } from "@/lib/api/roads"
 import { fetchBusStopsGeoJSON, STOP_STATUS_REFRESH_MS, toSensorsOnlyStops, type BusStopProperties, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
 import { ACTIVITY_STATUS_LABELS, type StopActivityStatus } from "@/lib/api/stop-activity"
-import { fetchBusStopHeatmapData, fetchBusStopOccupancyHeatmapData, type BusStopHeatmapResult, type BusStopOccupancyHeatmapResult } from "@/lib/api/bus-stop-heatmap"
+import { fetchBusStopHeatmapData, fetchBusStopOccupancyHeatmapData } from "@/lib/api/bus-stop-heatmap"
+import { buildStopHeatmapLayer, type StopHeatmapResult } from "@/lib/map-stop-heatmap-layer"
 import { fetchParksGeoJSON } from "@/lib/api/parks"
 import { fetchSmartTransportStops, SMART_TRANSPORT_MATCH_RADIUS_M, type SmartTransportStopsGeoJSON } from "@/lib/api/smart-transport-stops"
 import { fetchAnchorsGeoJSON } from "@/lib/api/anchors"
@@ -1385,14 +1386,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       type: "heatmap",
       source: sourceId,
       paint: {
-        // Weight based on alertWeight property (0–1)
-        "heatmap-weight": [
-          "interpolate", ["linear"],
-          ["get", "alertWeight"],
-          0, 0.1,
-          0.5, 0.5,
-          1, 1
-        ],
+        "heatmap-weight": ["get", "weight"],
         // Intensity ramps up with zoom
         "heatmap-intensity": [
           "interpolate", ["linear"], ["zoom"],
@@ -1970,42 +1964,42 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   }, [roadsData, mapLoaded, addRoads, statusOverride, selectedContractor, selectedTime])
 
 
+  const filteredFeatures = useMemo(() => (busStopsData?.features ?? []).filter(f => {
+    const sd: any = f.properties.sensor_data || {}
+
+    // Клик по строке оснащения показывает весь свой класс и перекрывает
+    // статусные фильтры: иначе выбранная строка могла бы дать пустую карту
+    // (например, «Не в сети» по умолчанию выключено).
+    if (stopClass !== "all") {
+      if (stopClass === "cameras") return (sd.total_camera_count ?? 0) > 0
+      if (stopClass === "sensors") return sd.has_controller === true
+      // Клик по цифре «В сети» / «Не в сети» — те же правила, что у счётчиков.
+      if (stopClass === "sensors-online" || stopClass === "sensors-offline") {
+        if (sd.has_controller !== true || sd.sensors_history_known === false) return false
+        return Boolean(sd.sensors_online) === (stopClass === "sensors-online")
+      }
+      const wanted = stopClass === "cameras-online" ? "online" : "offline"
+      return cameras.some(c =>
+        c.busStopId === f.properties.id
+        && c.historyStatus !== "unknown"
+        && (c.status === "online") === (wanted === "online"))
+    }
+
+    // Выбраны категории состояния — на карте ровно те остановки, что в счётчиках этих категорий.
+    if (showStopConditions && conditionLevels.length > 0) {
+      const level = stopConditions?.get(f.properties.id)?.level
+      return level !== undefined && conditionLevels.includes(level)
+    }
+
+    return busStopFilters[busStopStatusKey(sd)]
+  }), [busStopsData, busStopFilters, stopClass, cameras, showStopConditions, conditionLevels, stopConditions])
+
   // Sync bus stops data to the GeoJSON source
   useEffect(() => {
     if (!map.current || !mapLoaded || !busStopsData) return
     const source = map.current.getSource("bus-stops") as maplibregl.GeoJSONSource
     const rawSource = map.current.getSource("bus-stops-raw") as maplibregl.GeoJSONSource
     if (source && rawSource) {
-      // Filter bus stops based on state
-      const filteredFeatures = busStopsData.features.filter(f => {
-        const sd: any = f.properties.sensor_data || {}
-
-        // Клик по строке оснащения показывает весь свой класс и перекрывает
-        // статусные фильтры: иначе выбранная строка могла бы дать пустую карту
-        // (например, «Не в сети» по умолчанию выключено).
-        if (stopClass !== "all") {
-          if (stopClass === "cameras") return (sd.total_camera_count ?? 0) > 0
-          if (stopClass === "sensors") return sd.has_controller === true
-          // Клик по цифре «В сети» / «Не в сети» — те же правила, что у счётчиков.
-          if (stopClass === "sensors-online" || stopClass === "sensors-offline") {
-            if (sd.has_controller !== true || sd.sensors_history_known === false) return false
-            return Boolean(sd.sensors_online) === (stopClass === "sensors-online")
-          }
-          const wanted = stopClass === "cameras-online" ? "online" : "offline"
-          return cameras.some(c =>
-            c.busStopId === f.properties.id
-            && c.historyStatus !== "unknown"
-            && (c.status === "online") === (wanted === "online"))
-        }
-
-        // Выбраны категории состояния — на карте ровно те остановки, что в счётчиках этих категорий.
-        if (showStopConditions && conditionLevels.length > 0) {
-          const level = stopConditions?.get(f.properties.id)?.level
-          return level !== undefined && conditionLevels.includes(level)
-        }
-
-        return busStopFilters[busStopStatusKey(sd)]
-      })
 
       // Flatten sensor_data for MapLibre expressions, and calculate camera count
       const flatData = {
@@ -2031,7 +2025,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       source.setData(flatData as any)
       rawSource.setData(flatData as any)
     }
-  }, [busStopsData, cameras, mapLoaded, addBusStops, busStopFilters, stopClass, stopConditions, showStopConditions, conditionLevels])
+  }, [filteredFeatures, busStopsData, cameras, mapLoaded, addBusStops, stopConditions])
 
   // Карточки закреплённых остановок пересчитываются под момент слайдера.
   useEffect(() => {
@@ -2111,13 +2105,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   const heatmapRequest = useMemo(() => heatmapEnabled ? {
     mode: heatmapMode, hours: heatmapTimeWindow, types: heatmapAlertTypes, at: heatmapAt,
   } : null, [heatmapEnabled, heatmapMode, heatmapTimeWindow, heatmapAlertTypes, heatmapAt])
-  const [heatmapResult, setHeatmapResult] = useState<{
+  const [heatmapResult, setHeatmapResult] = useState<({
     request: NonNullable<typeof heatmapRequest>
-  } & (
-    | { status: "safety"; data: BusStopHeatmapResult }
-    | { status: "occupancy"; data: BusStopOccupancyHeatmapResult }
-    | { status: "error" }
-  ) | null>(null)
+  } & StopHeatmapResult) | null>(null)
   // Don't render a previous window or mode, even before its effect is cleaned up.
   const currentResult = heatmapResult?.request === heatmapRequest ? heatmapResult : null
   const heatmapLoading = !!heatmapRequest && !currentResult
@@ -2151,69 +2141,25 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
     return () => { controller.abort(); clearInterval(timer) }
   }, [heatmapRequest])
 
+  const heatmapLayer = useMemo(() => buildStopHeatmapLayer(filteredFeatures, currentResult), [filteredFeatures, currentResult])
+
   // Sync heatmap data to the GeoJSON source
   useEffect(() => {
     if (!map.current || !mapLoaded) return
     const source = map.current.getSource("bus-stops-heatmap") as maplibregl.GeoJSONSource
     if (!source) return
 
-    let features: any[] = []
-
-    if (busStopsData && heatmapData) {
-      const maxCount = heatmapData.maxAlertCount || 1
-
-      // Build GeoJSON features: one point per bus stop with alertWeight
-      features = busStopsData.features
-        .map(f => {
-          const entry = heatmapData.entries.find(e => e.busStopId === f.properties.id)
-          if (!entry) return null
-          return {
-            type: "Feature" as const,
-            properties: {
-              busStopId: f.properties.id,
-              name: f.properties.name,
-              alertCount: entry.alertCount,
-              alertWeight: entry.alertCount / maxCount, // 0–1 normalized
-              maxSeverity: entry.maxSeverity,
-            },
-            geometry: f.geometry,
-          }
-        })
-        .filter(Boolean)
-    } else if (busStopsData && occupancyData) {
-      const maxAverage = occupancyData.maxAveragePeople || 1
-
-      // Build GeoJSON features: one point per bus stop with alertWeight
-      features = busStopsData.features
-        .map(f => {
-          const entry = occupancyData.entries.find(e => e.busStopId === f.properties.id)
-          if (!entry) return null
-          return {
-            type: "Feature" as const,
-            properties: {
-              busStopId: f.properties.id,
-              name: f.properties.name,
-              alertCount: Math.round(entry.averagePeople),
-              alertWeight: entry.averagePeople / maxAverage, // 0–1 normalized
-              maxSeverity: entry.peakPeople > 5 ? 3 : 1,
-            },
-            geometry: f.geometry,
-          }
-        })
-        .filter(Boolean)
-    }
-
-    source.setData({ type: "FeatureCollection", features: features as any })
+    source.setData({ type: "FeatureCollection", features: heatmapLayer.features })
 
     // Toggle visibility
     if (map.current.getLayer("bus-stops-heatmap-layer")) {
       map.current.setLayoutProperty(
         "bus-stops-heatmap-layer",
         "visibility",
-        heatmapEnabled && features.length ? "visible" : "none"
+        heatmapEnabled && heatmapLayer.features.length ? "visible" : "none"
       )
     }
-  }, [heatmapData, occupancyData, busStopsData, mapLoaded, heatmapEnabled])
+  }, [heatmapLayer, mapLoaded, heatmapEnabled])
 
 
 
@@ -2911,8 +2857,8 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                 {(heatmapData || occupancyData) && (
                   <div className="text-xs text-muted-foreground pl-6 -mt-1">
                     {heatmapMode === "safety" && heatmapData
-                      ? `${heatmapData.totalAlerts} событий за ${heatmapTimeWindow} ч${heatmapAt !== null ? ` до ${new Date(heatmapAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`
-                      : occupancyData?.entries.length ? "Загруженность по датчикам пассажиропотока" : "Нет данных за выбранный период"}
+                      ? `${heatmapLayer.total} событий за ${heatmapTimeWindow} ч${heatmapAt !== null ? ` до ${new Date(heatmapAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`
+                      : heatmapLayer.occupancyCaption}
                   </div>
                 )}
                 {!stopConditionsSlot && stopConditionsBlock}
