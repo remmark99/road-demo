@@ -22,7 +22,12 @@ export function StopClusterPopup({ cluster, onClose, onSelect }: StopClusterPopu
   const [container] = useState(() => document.createElement("div"))
 
   useEffect(() => {
-    const popup = new maplibregl.Popup({ closeOnClick: true, maxWidth: "250px" })
+    const popup = new maplibregl.Popup({
+      className: "stop-cluster-popup",
+      closeButton: false,
+      closeOnClick: true,
+      maxWidth: "min(18rem, 85vw)",
+    })
       .setDOMContent(container)
       .setLngLat(cluster.coordinates)
       .addTo(cluster.map)

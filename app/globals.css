@@ -161,6 +161,11 @@
   box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.25), 0 4px 10px -4px rgba(0, 0, 0, 0.15) !important;
 }
 
+/* Only the stop picker takes input; hover tooltips stay transparent to the map. */
+.stop-cluster-popup .maplibregl-popup-content {
+  pointer-events: auto !important;
+}
+
 /* Shared content styling for map hover/click popups (roads, TKO sites, coverage) */
 .map-popup {
   padding: 0.625rem 0.75rem;
