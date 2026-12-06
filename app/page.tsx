@@ -68,6 +68,7 @@ function MapPageContent() {
             <SurgutMap
               selectedTime={selectedTime}
               historicalAt={historyTime?.toISOString()}
+              historyLoading={historyLoading}
               timelineRange={timelineRange}
               historySnapshot={snapshot}
               statusOverride={statusOverride}
@@ -85,7 +86,7 @@ function MapPageContent() {
             </details>
             {/* Учётка «только датчики» видит текущий статус, без истории */}
             {!sensorsOnly && <div className="absolute bottom-8 left-4 right-4 z-10 max-w-xl">
-              {historyTime && (historyError || historyLoading) && <p className="mb-1 rounded border bg-background px-2 py-1 text-xs" role="status">{historyError || 'Загрузка истории…'}</p>}
+              {historyTime && historyError && <p className="mb-1 rounded border bg-background px-2 py-1 text-xs" role="status">{historyError}</p>}
               <MomentPicker onTimeChange={handleTimeChange} />
             </div>}
           </div>

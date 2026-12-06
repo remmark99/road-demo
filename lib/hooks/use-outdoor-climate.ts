@@ -31,5 +31,5 @@ export function useOutdoorClimate(at: string | null) {
         return () => { controller.abort(); clearTimeout(timer) }
     }, [at])
 
-    return result?.at === at ? result.reading : null
+    return { reading: result?.at === at ? result.reading : null, loading: result?.at !== at }
 }

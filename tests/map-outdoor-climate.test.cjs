@@ -49,8 +49,9 @@ test('switching moments clears the badge immediately; only live readings poll', 
   }))
   const ui = mount(t)
   function Badge({ moment }) {
-    return createElement(SokolTemperature, {
-      reading: useOutdoorClimate(moment), at: moment ? Date.parse(moment) : undefined,
+    const { reading, loading } = useOutdoorClimate(moment)
+    return loading ? 'Загрузка…' : createElement(SokolTemperature, {
+      reading, at: moment ? Date.parse(moment) : undefined,
     })
   }
   const select = moment => ui.render(createElement(Badge, { moment }))
@@ -67,6 +68,7 @@ test('switching moments clears the badge immediately; only live readings poll', 
   tick(500)
   assert.equal(calls.length, 2)
   select(at)
+  assert.equal(ui.text(), 'Загрузка…')
   assert.ok(calls[1].signal.aborted)
   tick(500)
   assert.equal(new URL(calls[2].url, 'http://localhost').searchParams.get('at'), at)
@@ -81,6 +83,7 @@ test('switching moments clears the badge immediately; only live readings poll', 
   assert.doesNotMatch(ui.text(), /°C|%/)
   tick(500)
   await act(async () => calls[3].reply({ error: 'unavailable' }, 503))
+  assert.doesNotMatch(ui.text(), /Загрузка/)
   assert.doesNotMatch(ui.text(), /°C|%/)
 
   select(null)
