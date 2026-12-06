@@ -2,6 +2,7 @@
 
 import { preserveMapOverlays } from "@/lib/map-style-overlays"
 import type { OutdoorTemperature } from "@/lib/sokol-temperature"
+import { createStopClusterList } from "./stop-cluster-list"
 import { SokolTemperature } from "./sokol-temperature"
 
 import { useCallback, useEffect, useRef, useState, useMemo } from "react"
@@ -727,50 +728,21 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
 
       source.getClusterExpansionZoom(clusterId).then(async zoom => {
         if (zoom > 18 || map.current!.getZoom() >= 18) {
-          // Max zoom reached, spiderify bus stops inside popup
-          const leaves = await source.getClusterLeaves(clusterId, 100, 0)
-
-          let html = `<div class="p-2 min-w-48"><div class="font-bold mb-2 text-sm border-b pb-1">Остановки (${leaves.length}):</div><div class="space-y-1">`
-          leaves.forEach((f: any, index: number) => {
-            const props = f.properties
-            const colorClass = props.has_equipment === false
-              ? 'bg-blue-500'
-              : props.incident
-                ? 'bg-red-500'
-                : props.activity_status === 'active'
-                  ? 'bg-green-500'
-                  : props.activity_status === 'partial'
-                    ? 'bg-yellow-500'
-                    : 'bg-gray-400'
-            html += `<div class="bus-stop-cluster-row flex items-center gap-2 text-xs p-1.5 hover:bg-muted cursor-pointer rounded" data-index="\${index}">
-               <div class="w-2 h-2 rounded-full \${colorClass}"></div>
-               <span class="truncate max-w-[150px] font-medium">\${props.name || 'Остановка'}</span>
-             </div>`
-          })
-          html += `</div></div>`
-
-          const popupContent = document.createElement("div")
-          popupContent.innerHTML = html
-
-          const rows = popupContent.querySelectorAll('.bus-stop-cluster-row')
-          rows.forEach((row, i) => {
-            row.addEventListener('click', () => {
-              const props = leaves[i].properties as any
-              clusterPopup.remove()
-              setSelectedCamera(null)
-              setSelectedBusStop({
-                id: Number(props.id),
-                name: props.name,
-                description: props.description,
-                address: props.address,
-                sensor_data: {
-                  ...props
-                }
-              })
+          const leaves = await source.getClusterLeaves(clusterId, features[0].properties.point_count, 0)
+          const clusterPopup = new maplibregl.Popup({ closeOnClick: true, maxWidth: '250px' })
+          const stops = leaves.map(f => f.properties as BusStopProperties & NonNullable<BusStopProperties['sensor_data']>)
+          const popupContent = createStopClusterList(stops, props => {
+            clusterPopup.remove()
+            setSelectedCamera(null)
+            setSelectedBusStop({
+              id: Number(props.id),
+              name: props.name,
+              description: props.description,
+              address: props.address,
+              sensor_data: props.sensor_data ?? props,
             })
           })
-
-          const clusterPopup = new maplibregl.Popup({ closeOnClick: true, maxWidth: '250px' })
+          clusterPopup
             .setDOMContent(popupContent)
             .setLngLat((features[0].geometry as any).coordinates)
             .addTo(map.current!)
