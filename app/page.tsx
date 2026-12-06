@@ -67,6 +67,7 @@ function MapPageContent() {
           <div className="flex-1 min-w-0 relative p-2">
             <SurgutMap
               selectedTime={selectedTime}
+              historicalAt={historyTime?.toISOString()}
               timelineRange={timelineRange}
               historySnapshot={snapshot}
               statusOverride={statusOverride}

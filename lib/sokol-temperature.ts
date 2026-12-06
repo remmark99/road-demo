@@ -14,16 +14,22 @@ export interface OutdoorTemperature {
 const TEMPERATURE_INDICATOR = 4
 const HUMIDITY_INDICATOR = 6
 const SOKOL_POINT = 1
+const ARCHIVE_WINDOW_MS = 4 * 60 * 60 * 1000
+
+function numericValue(raw: unknown): number | null {
+    if (typeof raw !== 'number' && (typeof raw !== 'string' || !raw.trim())) return null
+    const value = Number(raw)
+    return Number.isFinite(value) ? value : null
+}
 
 function readSokolSample(data: unknown, indicatorId: number): { value: number; time: string } | null {
     if (!Array.isArray(data)) return null
     const indicator = data.find(item => item?.id === indicatorId)
     if (!Array.isArray(indicator?.current_values)) return null
     const sample = indicator.current_values.find((item: { pointId?: number } | null) => item?.pointId === SOKOL_POINT)
-    if (!sample || !['string', 'number'].includes(typeof sample.value) || String(sample.value).trim() === '') return null
-    const value = Number(sample.value)
-    const time = typeof sample.time === 'string' ? Date.parse(sample.time) : NaN
-    if (!Number.isFinite(value) || !Number.isFinite(time)) return null
+    const value = numericValue(sample?.value)
+    const time = typeof sample?.time === 'string' ? Date.parse(sample.time) : NaN
+    if (value === null || !Number.isFinite(time)) return null
     return { value, time: new Date(time).toISOString() }
 }
 
@@ -37,6 +43,52 @@ export function parseSokolTemperature(data: unknown): OutdoorTemperature | null 
         temperatureTime: temperature?.time ?? null,
         humidity: humidity?.value ?? null,
         humidityTime: humidity?.time ?? null,
+    }
+}
+
+/** Archive instants must have an explicit zone; Date.parse alone normalizes invalid calendar dates. */
+export function parseArchiveInstant(raw: unknown): number | null {
+    if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(raw)) return null
+    const day = raw.slice(0, 10)
+    const ms = Date.parse(raw)
+    if (!Number.isFinite(ms) || new Date(`${day}T00:00:00Z`).toISOString().slice(0, 10) !== day) return null
+    return ms
+}
+
+export function sokolArchiveUrl(at: number): URL {
+    const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
+    const url = new URL(`https://api-meteor.admsurgut.ru/api/v2/points/${SOKOL_POINT}`)
+    url.search = new URLSearchParams({
+        start_date: utc(at - ARCHIVE_WINDOW_MS), end_date: utc(at), period_step: '10m',
+        count_per_page: '30', // A four-hour window contains at most 25 ten-minute samples.
+    }).toString()
+    return url
+}
+
+export function parseSokolArchive(payload: unknown, at: number): OutdoorTemperature | null {
+    if (!payload || typeof payload !== 'object' || !('data' in payload) || !Array.isArray(payload.data)) return null
+    let temperature = null, humidity = null
+    let temperatureMs = -Infinity, humidityMs = -Infinity
+    for (const row of payload.data) {
+        const time = parseArchiveInstant(row?.time)
+        if (time === null || time > at || at - time >= ARCHIVE_WINDOW_MS || !Array.isArray(row.value)) continue
+        for (const sample of row.value) {
+            if (sample?.pointId !== SOKOL_POINT) continue
+            const value = numericValue(sample.value)
+            if (value === null) continue
+            if (sample.indicatorId === TEMPERATURE_INDICATOR && time > temperatureMs) {
+                temperature = value
+                temperatureMs = time
+            } else if (sample.indicatorId === HUMIDITY_INDICATOR && time > humidityMs) {
+                humidity = value
+                humidityMs = time
+            }
+        }
+    }
+    if (temperature === null && humidity === null) return null
+    return {
+        temperature, temperatureTime: temperature === null ? null : new Date(temperatureMs).toISOString(),
+        humidity, humidityTime: humidity === null ? null : new Date(humidityMs).toISOString(),
     }
 }
 

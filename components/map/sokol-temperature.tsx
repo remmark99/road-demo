@@ -5,8 +5,8 @@ import type { OutdoorTemperature } from "@/lib/sokol-temperature"
 const FRESH_MS = 4 * 60 * 60 * 1000
 const MISSING_HINT = "Метеомониторинг недоступен"
 
-function fresh(time: string | null | undefined) {
-    const age = Date.now() - Date.parse(time ?? "")
+function fresh(time: string | null | undefined, at = Date.now()) {
+    const age = at - Date.parse(time ?? "")
     return Number.isFinite(age) && age >= 0 && age < FRESH_MS
 }
 
@@ -15,9 +15,9 @@ function fmt(value: number, digits: number) {
 }
 
 /** Уличное показание Сокола: значок + значение, без словесных подписей. */
-export function SokolTemperature({ reading }: { reading: OutdoorTemperature | null }) {
-    const temperature = reading && Number.isFinite(reading.temperature) && fresh(reading.temperatureTime) ? reading.temperature : null
-    const humidity = reading && Number.isFinite(reading.humidity) && fresh(reading.humidityTime) ? reading.humidity : null
+export function SokolTemperature({ reading, at }: { reading: OutdoorTemperature | null; at?: number }) {
+    const temperature = reading && Number.isFinite(reading.temperature) && fresh(reading.temperatureTime, at) ? reading.temperature : null
+    const humidity = reading && Number.isFinite(reading.humidity) && fresh(reading.humidityTime, at) ? reading.humidity : null
     return <div className="flex items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm shadow-sm" aria-live="polite">
         <span className="flex items-center gap-1.5" title={temperature === null ? MISSING_HINT : "Температура воздуха на улице"}>
             <Thermometer className="h-4 w-4 text-sky-500" aria-hidden />

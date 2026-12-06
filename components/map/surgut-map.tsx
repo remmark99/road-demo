@@ -1,7 +1,7 @@
 "use client"
 
 import { preserveMapOverlays } from "@/lib/map-style-overlays"
-import type { OutdoorTemperature } from "@/lib/sokol-temperature"
+import { useOutdoorClimate } from "@/lib/hooks/use-outdoor-climate"
 import { StopClusterPopup, type StopCluster } from "./stop-cluster-popup"
 import { SokolTemperature } from "./sokol-temperature"
 
@@ -177,6 +177,7 @@ const HEATMAP_STEP_MS = 15 * 60_000
 
 interface SurgutMapProps {
   selectedTime?: Date
+  historicalAt?: string
   /** Окно слайдера времени: за него слой «Состояние остановок» читает историю. */
   timelineRange?: { from: Date; to: Date } | null
   statusOverride?: Record<string, RoadStatus>
@@ -268,25 +269,9 @@ function pinnedStopContent(properties: BusStopProperties, condition: StopConditi
   return root
 }
 
-export function SurgutMap({ selectedTime, timelineRange, statusOverride, hoveredSegmentId, onHoverSegment, focusTarget, historySnapshot = null, stopClass = "all" }: SurgutMapProps) {
+export function SurgutMap({ selectedTime, historicalAt, timelineRange, statusOverride, hoveredSegmentId, onHoverSegment, focusTarget, historySnapshot = null, stopClass = "all" }: SurgutMapProps) {
 
-  const [outdoorTemperature, setOutdoorTemperature] = useState<OutdoorTemperature | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    async function refresh() {
-      try {
-        const response = await fetch("/api/sokol-temperature", { signal: controller.signal, cache: "no-store" })
-        if (!response.ok) throw new Error("Temperature unavailable")
-        const reading: OutdoorTemperature = await response.json()
-        if (!controller.signal.aborted) setOutdoorTemperature(reading)
-      } catch {
-        if (!controller.signal.aborted) setOutdoorTemperature(null)
-      }
-    }
-    void refresh()
-    const timer = setInterval(refresh, 300000)
-    return () => { controller.abort(); clearInterval(timer) }
-  }, [])
+  const outdoorTemperature = useOutdoorClimate(historicalAt ?? null)
 
   const lastFocusRequest = useRef<number | null>(null)
   const mapContainer = useRef<HTMLDivElement>(null)
@@ -343,19 +328,16 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
   const [conditionLevels, setConditionLevels] = useState<ConditionLevel[]>([])
   useEffect(() => { if (!showStopConditions) setConditionLevels([]) }, [showStopConditions])
   const conditionTime = selectedTime?.getTime() ?? null
-  // Уличное показание идёт в сравнение только для текущего момента: на исторических
-  // моментах слайдера его нет, и состояние остаётся по нормам.
-  const streetConditionReading = historySnapshot === null ? outdoorTemperature : null
   const stopConditions = useMemo(() => {
     if (!conditionHistory || !busStopsData) return null
     const at = conditionTime ?? Date.now()
     const result = new Map<number, StopCondition>()
     for (const feature of busStopsData.features) {
       const hasCameras = (feature.properties.sensor_data?.total_camera_count ?? 0) > 0
-      result.set(feature.properties.id, stopConditionAt(conditionHistory.stops[feature.properties.id], conditionHistory.thresholds, at, { hasCameras, street: streetConditionReading }))
+      result.set(feature.properties.id, stopConditionAt(conditionHistory.stops[feature.properties.id], conditionHistory.thresholds, at, { hasCameras, street: outdoorTemperature }))
     }
     return result
-  }, [conditionHistory, busStopsData, conditionTime, streetConditionReading])
+  }, [conditionHistory, busStopsData, conditionTime, outdoorTemperature])
   // Закреплённые карточки остановок: не закрываются при движении слайдера и показывают его момент.
   const [pinnedStops, setPinnedStops] = useState<number[]>([])
   const pinnedPopups = useRef(new Map<number, maplibregl.Popup>())
@@ -2783,7 +2765,7 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
           </Select>
         )}
 
-        <SokolTemperature reading={outdoorTemperature} />
+        <SokolTemperature reading={outdoorTemperature} at={historicalAt ? Date.parse(historicalAt) : undefined} />
         <Popover>
           <PopoverTrigger asChild>
             <button
@@ -2984,7 +2966,7 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
       />
 
       <BusStopModal
-        outdoorTemperature={outdoorTemperature}
+        outdoorTemperature={historicalAt ? null : outdoorTemperature}
         key={selectedBusStop?.id ?? "closed"}
         historicalAt={historySnapshot?.at}
         busStop={selectedBusStop && {
