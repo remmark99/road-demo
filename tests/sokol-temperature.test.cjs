@@ -63,27 +63,93 @@ test('route handles upstream failures and invalid data', async () => {
     const { GET } = load('app/api/sokol-temperature/route.ts', { 'next/server': { NextResponse: { json: (body, options) => ({ body, status: options?.status ?? 200 }) } } })
     for (const response of [{ ok: false }, { ok: true, json: async () => ({}) }, { ok: true, json: async () => [] }]) {
       global.fetch = async () => response
-      assert.equal((await GET()).status, 503)
+      assert.equal((await GET(new Request('http://localhost/api/sokol-temperature'))).status, 503)
     }
     global.fetch = async () => { throw new Error('timeout') }
-    assert.equal((await GET()).status, 503)
+    assert.equal((await GET(new Request('http://localhost/api/sokol-temperature'))).status, 503)
     global.fetch = async (url, options) => {
       assert.equal(url, 'https://api-meteor.admsurgut.ru/api/v2/indicators')
       assert.equal(options.next.revalidate, 300)
       assert.ok(options.signal)
       return { ok: true, json: async () => indicators('0', '94') }
     }
-    const ok = await GET()
+    const ok = await GET(new Request('http://localhost/api/sokol-temperature'))
     assert.equal(ok.body.temperature, 0)
     assert.equal(ok.body.humidity, 94)
     // Одно отсутствующее значение — это не отказ метеомониторинга.
     global.fetch = async () => ({ ok: true, json: async () => indicators('-0.2', '', { humidityPoint: 2 }) })
-    const partial = await GET()
+    const partial = await GET(new Request('http://localhost/api/sokol-temperature'))
     assert.equal(partial.status, 200)
     assert.equal(partial.body.temperature, -0.2)
     assert.equal(partial.body.humidity, null)
   } finally { global.fetch = original }
 })
+const archiveRequest = at => new Request(`http://localhost/api/sokol-temperature?at=${encodeURIComponent(at)}`)
+const loadRoute = () => load('app/api/sokol-temperature/route.ts', { 'next/server': { NextResponse: Response } })
+const sample = (indicatorId, value, pointId = 1) => ({ indicatorId, value, pointId })
+const row = (time, ...value) => ({ time, value })
+
+test('archive route selects nearest past samples independently and only queries the bounded point archive', async t => {
+  const { GET } = loadRoute()
+  const data = [
+    row('2026-11-17T09:10:00Z', sample(4, 99), sample(6, 99)),
+    row('2026-11-17T08:50:00Z', sample(4, -3), sample(6, '80')),
+    row(TIME, sample(6, 97, 2), sample(6, null), sample(4, '0')),
+    row('bad', sample(4, 99)),
+    null,
+  ]
+  const fetch = t.mock.method(global, 'fetch', async () => Response.json({ data }))
+  const response = await GET(archiveRequest('2026-11-17T14:00:00+05:00'))
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), {
+    temperature: 0, temperatureTime: '2026-11-17T09:00:00.000Z',
+    humidity: 80, humidityTime: '2026-11-17T08:50:00.000Z',
+  })
+  assert.equal(fetch.mock.callCount(), 1)
+  const [input, options] = fetch.mock.calls[0].arguments
+  const url = new URL(input)
+  assert.equal(url.origin + url.pathname, 'https://api-meteor.admsurgut.ru/api/v2/points/1')
+  assert.equal(url.searchParams.get('period_step'), '10m')
+  assert.equal(url.searchParams.get('start_date'), '2026-11-17 05:00:00')
+  assert.equal(url.searchParams.get('end_date'), '2026-11-17 09:00:00')
+  assert.ok(options.next.revalidate > 0)
+  assert.ok(options.signal)
+})
+
+test('invalid archive timestamps are rejected without an upstream request', async t => {
+  const { GET } = loadRoute()
+  const fetch = t.mock.method(global, 'fetch', async () => Response.json({ data: [] }))
+  for (const at of ['', 'nonsense', '123', '2026-11-17', '2026-11-17T09:00:00', '2026-02-30T09:00:00Z']) {
+    assert.equal((await GET(archiveRequest(at))).status, 400, at)
+  }
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test('archive freshness is relative to the requested time; a missing field stays null', async t => {
+  const { GET } = loadRoute()
+  t.mock.method(global, 'fetch', async () => Response.json({ data: [
+    row('2026-11-17T05:00:00Z', sample(4, 12)),
+    row('2026-11-17T05:00:01Z', sample(6, 0)),
+    row('2026-11-17T09:00:01Z', sample(4, 15)),
+  ] }))
+  assert.deepEqual(await (await GET(archiveRequest(TIME))).json(), {
+    temperature: null, temperatureTime: null, humidity: 0, humidityTime: '2026-11-17T05:00:01.000Z',
+  })
+})
+
+test('archive gaps, malformed responses and upstream failures never fall back to live', async t => {
+  const { GET } = loadRoute()
+  const fetch = t.mock.method(global, 'fetch')
+  for (const response of [Response.json({ data: [] }), Response.json({ data: [null, {}, row(TIME, sample(4, ' '))] }),
+    Response.json(indicators('0', '91')), new Response('not json'), new Response(null, { status: 502 }), null]) {
+    fetch.mock.mockImplementation(async () => { if (!response) throw new Error('timeout'); return response })
+    assert.equal((await GET(archiveRequest(TIME))).status, 503)
+    assert.equal(fetch.mock.callCount(), 1)
+    assert.equal(new URL(fetch.mock.calls[0].arguments[0]).pathname, '/api/v2/points/1')
+    fetch.mock.resetCalls()
+  }
+})
+
 test('compact outdoor readout: icons with values, delta for temperature and humidity', () => {
   const React = require('react')
   const { renderToStaticMarkup } = require('react-dom/server')
