@@ -17,13 +17,16 @@ import { MediaLightbox, useMediaLightbox, type LightboxImage } from "@/component
 import { cn } from "@/lib/utils"
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
 import { useSearchParams } from "next/navigation"
 import { Navigation } from "@/components/navigation"
+import { alertStopMapHref, controllerAlertStopMapHref } from "@/lib/equipment-map-link"
 import {
   fetchAlerts,
   fetchLyingPersonEpisodes,
   ALERT_TYPE_CONFIG,
   ALERT_CATEGORIES,
+  getRussianAlertMessage,
   type LyingPersonEpisode,
 } from "@/lib/api/alerts"
 import { fetchCameraDirectory } from "@/lib/api/cameras"
@@ -103,6 +106,7 @@ import {
   Dog,
   SprayCan,
   Cctv,
+  MapPin,
   Wifi,
   WifiOff,
   type LucideIcon,
@@ -168,59 +172,6 @@ const alertIcons: Record<string, LucideIcon> = {
   vandalism: SprayCan,
   camera_offline: CameraOff,
   camera_online: CameraIcon,
-}
-
-const RUSSIAN_ALERT_MESSAGES: Record<string, string> = {
-  snowplow: "Зафиксирована спецтехника",
-  camera_obstruction: "Обзор камеры перекрыт или загрязнён",
-  snow_slush: "Обнаружена снежная каша на дороге",
-  canny: "Обнаружена заснеженность",
-  snow_windrow: "Обнаружен снежный вал",
-  snow_pile: "Обнаружена снежная куча",
-  puddle: "Обнаружено подтопление дороги",
-  dirt: "Обнаружена грязь на дороге",
-  open_manhole: "Обнаружен открытый люк",
-  tilted_sign: "Обнаружен покосившийся знак",
-  dirty_sign: "Обнаружен загрязнённый знак",
-  broken_light: "Зафиксировано неработающее освещение",
-  worn_marking: "Обнаружена стёртая разметка",
-  pothole: "Обнаружены ямы на дороге",
-  line_cross: "Зафиксировано пересечение контрольной линии",
-  person_detect: "Зафиксирован проход человека",
-  vehicle_detect: "Зафиксирован проезд автомобиля",
-  restricted_zone: "Обнаружен человек в запретной зоне",
-  unaccompanied_child: "Обнаружен ребёнок без сопровождения",
-  water_fall: "Зафиксировано падение в воду",
-  fire_detect: "Обнаружено возгорание",
-  park_left_item: "Обнаружен оставленный предмет",
-  park_person_down: "Зафиксирован лежачий человек",
-  park_fight: "Зафиксирована драка",
-  park_fire: "Обнаружено возгорание",
-  park_trash_overflow: "Зафиксирована переполненная урна",
-  park_camera_obstruction: "Обзор камеры перекрыт",
-  park_light_off: "Зафиксировано неработающее освещение",
-  park_vehicle_detect: "Зафиксирован проезд автомобиля",
-  park_dirty_road: "Требуется уборка покрытия",
-  transport_route_deviation: "Автобус отклонился от маршрута",
-  transport_wait_overrun: "Автобус превысил допустимое ожидание",
-  transport_doors_not_opened: "Автобус не открыл двери на остановке",
-  smoking: "Зафиксировано курение",
-  lying_person: "Зафиксирован лежачий человек",
-  abandoned_object: "Обнаружен оставленный предмет",
-  dogs_without_people: "Обнаружены собаки без людей",
-  bin_full: "Зафиксирована переполненная урна",
-  vandalism: "Обнаружен вандализм",
-  trash_overflow: "Зафиксирована переполненная урна",
-  trash_bin_overflow: "Зафиксирована переполненная урна",
-  bin_overflow: "Зафиксирована переполненная урна",
-  garbage_overflow: "Зафиксирована переполненная урна",
-  stop_trash_overflow: "Зафиксирована переполненная урна",
-  stop_bin_overflow: "Зафиксирована переполненная урна",
-  overflowing_trash: "Зафиксирована переполненная урна",
-  overflowing_bin: "Зафиксирована переполненная урна",
-  trash_full: "Зафиксирована переполненная урна",
-  camera_offline: "Камера не в сети",
-  camera_online: "Камера снова в сети",
 }
 
 type AlertTypeFilterButton = {
@@ -429,28 +380,6 @@ function formatTimeAgo(dateStr: string) {
 
 function isDemoAlert(alert: Alert) {
   return alert.id.startsWith("demo-")
-}
-
-function hasCyrillic(value: string) {
-  return /[А-Яа-яЁё]/.test(value)
-}
-
-function hasLatin(value: string) {
-  return /[A-Za-z]/.test(value)
-}
-
-function getRussianAlertMessage(alert: Alert, fallbackLabel: string) {
-  const rawMessage = alert.message?.trim()
-  if (rawMessage && hasCyrillic(rawMessage) && !hasLatin(rawMessage)) {
-    return rawMessage
-  }
-
-  return (
-    RUSSIAN_ALERT_MESSAGES[alert.alert_type] ??
-    (fallbackLabel === "Неизвестное событие"
-      ? "Зафиксировано событие мониторинга"
-      : `Зафиксировано событие: ${fallbackLabel}`)
-  )
 }
 
 function getMetadataString(
@@ -817,13 +746,17 @@ function OutageCamerasPanel({ message, cameras }: { message: string; cameras: Ou
 // ═══════════════════════════════════════════════════════════════════════
 // Camera Alerts Tab
 // ═══════════════════════════════════════════════════════════════════════
-function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCameras, onSelectedCamerasChange: setSelectedCameras }: { cameras: Camera[]; places: CameraPlace[]; period: NotificationPeriod; onPeriodChange: (value: NotificationPeriod) => void; selectedCameras: number[]; onSelectedCamerasChange: (value: number[]) => void }) {
+function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selectedCameras, onSelectedCamerasChange: setSelectedCameras }: { cameras: Camera[]; stops: BusStopProperties[]; places: CameraPlace[]; period: NotificationPeriod; onPeriodChange: (value: NotificationPeriod) => void; selectedCameras: number[]; onSelectedCamerasChange: (value: number[]) => void }) {
   const searchParams = useSearchParams()
   const querySelectedTypes = useMemo(
     () => getQueryValues(searchParams, ["type", "types"]),
     [searchParams]
   )
   const initialAlertId = searchParams.get("alertId")
+  const queryStopId = useMemo(() => {
+    const raw = Number(searchParams.get("stop"))
+    return Number.isInteger(raw) && raw > 0 ? raw : null
+  }, [searchParams])
   const sourceModule = searchParams.get("module") || undefined
   const { hasModule } = useModuleAccess()
   const hasRoads = hasModule("roads")
@@ -834,7 +767,10 @@ function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCame
 
   const [selectedTypes, setSelectedTypes] = useState<string[]>(querySelectedTypes)
   const [repairShortcutSelected, setRepairShortcutSelected] = useState(false)
-  const [feedKind, setFeedKind] = useState<FeedKind>('events')
+  const [feedKind, setFeedKind] = useState<FeedKind>(() => {
+    const kind = searchParams.get("kind")
+    return kind === "all" || kind === "events" || kind === "equipment" ? kind : "events"
+  })
   const [cameraSearch, setCameraSearch] = useState('')
   const effectiveCameras = useMemo(() => filteredCameraIndexes(places, cameraSearch, selectedCameras), [places, cameraSearch, selectedCameras])
   const [alerts, setAlerts] = useState<Alert[]>([])
@@ -1492,6 +1428,21 @@ function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCame
             const outageList = outageCameras.length > 1 ? outageCameras : null
             const stopDisplay = outageList ? outageStopDisplay(outageList)
               : place ? { label: place.label, detail: place.detail } : getAlertStopDisplay(alert)
+            const matchesFilteredCamera = selectedCameras.length === 1 && alert.camera_index !== null && (
+              alert.camera_index === selectedCameras[0] ||
+              (Math.max(alert.camera_index, selectedCameras[0]) >= 10000 && Math.abs(alert.camera_index - selectedCameras[0]) === 10000)
+            )
+            const stopMapHref = !demoAlert && !outageList
+              ? alertStopMapHref(
+                  {
+                    cameraIndex: alert.camera_index,
+                    placeKey: place?.key,
+                    locationId: getAlertLocationId(alert),
+                    explicitStopId: alert.id === initialAlertId || matchesFilteredCamera ? queryStopId : null,
+                  },
+                  stops,
+                )
+              : null
             const message = getRussianAlertMessage(alert, config.label)
             const episodeId = getLyingPersonEpisodeId(alert)
             const episode = episodeId
@@ -1566,6 +1517,16 @@ function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCame
                       <div className="text-xs text-muted-foreground truncate">
                         {stopDisplay.detail}
                       </div>
+                      {stopMapHref && (
+                        <Link
+                          href={stopMapHref}
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                        >
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          На карте
+                        </Link>
+                      )}
                     </div>
 
                     <div className="md:col-span-4 min-w-0 text-sm">
@@ -1646,7 +1607,21 @@ function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCame
 
                   {isExpanded && outageList && <OutageCamerasPanel message={shownMessage} cameras={outageList} />}
 
-                  {isExpanded && vandalismEpisode && <VandalismEvidencePanel episode={vandalismEpisode} onExpand={openLightbox} />}
+                  {isExpanded && vandalismEpisode && (
+                    <>
+                      <VandalismEvidencePanel episode={vandalismEpisode} onExpand={openLightbox} />
+                      {stopMapHref && (
+                        <div className="mt-3 flex justify-end" onClick={(e) => e.stopPropagation()}>
+                          <Button variant="outline" size="sm" asChild>
+                            <Link href={stopMapHref}>
+                              <MapPin className="h-3.5 w-3.5 mr-1.5" />
+                              Открыть остановку на карте
+                            </Link>
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  )}
 
                   {isExpanded && expandable && !outageList && !vandalismEpisode && (
                     <div className="mt-4 pt-4 border-t">
@@ -1795,6 +1770,20 @@ function CameraAlertsTab({ cameras, places, period, onPeriodChange, selectedCame
                             <div className="text-xs text-muted-foreground">
                               {stopDisplay.detail}
                             </div>
+                            {stopMapHref && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="mt-2"
+                                asChild
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Link href={stopMapHref}>
+                                  <MapPin className="h-3.5 w-3.5 mr-1.5" />
+                                  Открыть остановку на карте
+                                </Link>
+                              </Button>
+                            )}
                           </div>
                           <div>
                             <div className="text-muted-foreground">
@@ -2102,6 +2091,7 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
             const recovered = isRecoveryAlert(alert)
             const message = controllerAlertMessage(alert)
             const stopDisplay = getControllerAlertStopDisplay(alert, stopPlaces)
+            const stopMapHref = controllerAlertStopMapHref(alert.bus_stop_id)
             const isPhoto = !!alert.clip_path && /\.(jpg|jpeg|png|webp)$/i.test(alert.clip_path)
             const glassEpisode = alert.metadata?.glass_episode
             // У подтверждённого эпизода clip_path — первый кадр «после», он уже есть
@@ -2159,6 +2149,16 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
                       <div className="font-medium break-words">{stopDisplay.label}</div>
                       {stopDisplay.detail && (
                         <div className="text-xs text-muted-foreground break-words">{stopDisplay.detail}</div>
+                      )}
+                      {stopMapHref && (
+                        <Link
+                          href={stopMapHref}
+                          onClick={(e) => e.stopPropagation()}
+                          className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                        >
+                          <MapPin className="h-3 w-3 shrink-0" />
+                          На карте
+                        </Link>
                       )}
                     </div>
 
@@ -2221,6 +2221,20 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
                             <div className="font-medium">{stopDisplay.label}</div>
                             {stopDisplay.detail && (
                               <div className="text-xs text-muted-foreground">{stopDisplay.detail}</div>
+                            )}
+                            {stopMapHref && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="mt-2"
+                                asChild
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <Link href={stopMapHref}>
+                                  <MapPin className="h-3.5 w-3.5 mr-1.5" />
+                                  Открыть остановку на карте
+                                </Link>
+                              </Button>
                             )}
                           </div>
                           <div>
@@ -2347,7 +2361,7 @@ function NotificationsContent() {
             </TabsList>
 
             <TabsContent value="camera">
-              <CameraAlertsTab cameras={cameras} places={places} period={period} onPeriodChange={setPeriod} selectedCameras={selectedCameras} onSelectedCamerasChange={selectCameras} />
+              <CameraAlertsTab cameras={cameras} stops={stops} places={places} period={period} onPeriodChange={setPeriod} selectedCameras={selectedCameras} onSelectedCamerasChange={selectCameras} />
             </TabsContent>
 
             {showStops && (

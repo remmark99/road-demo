@@ -1,6 +1,7 @@
 "use client"
 
 import type { Alert } from "@/lib/types"
+import { getRussianAlertMessage } from "@/lib/notifications/alert-messages"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -111,7 +112,7 @@ export function NotificationCard({ alert, isExpanded, onToggle }: NotificationCa
             <div className="min-w-0 flex-1">
               <CardTitle className="text-base truncate">{config.label}</CardTitle>
               <CardDescription className="mt-1 line-clamp-2 break-words">
-                {alert.message}
+                {getRussianAlertMessage(alert, config.label)}
               </CardDescription>
             </div>
           </div>

@@ -8,8 +8,36 @@ function load(file) {
   new Function('require', 'module', 'exports', code)(require, module, module.exports)
   return module.exports
 }
-const { equipmentMapHref, parseStopMapLink } = load('lib/equipment-map-link.ts')
+const { equipmentMapHref, alertStopMapHref, controllerAlertStopMapHref, parseStopMapLink } = load('lib/equipment-map-link.ts')
 const { timeRangeFromParams, timeRangeToParams } = load('lib/analytics/period-params.ts')
+
+test('alert cards resolve a direct link back to the same stop and camera on the map', () => {
+  // ДК Строитель: комплекс 55-24, камеры 139..141 (в БД остановочных камер — 10139..10141)
+  const stops = [
+    { id: 31, short_name: 'ОПК № 55-24' },
+    { id: 42, short_name: '30-23' },
+  ]
+  assert.equal(
+    alertStopMapHref({ cameraIndex: 10139, placeKey: 'stop:31', locationId: '55-24' }, stops),
+    '/?stop=31&tab=cameras&camera=10139',
+  )
+  // Камера без прямого bus_stop_id в БД резолвится через код локации (55-24 -> id 31)
+  assert.equal(
+    alertStopMapHref({ cameraIndex: 139, placeKey: 'location:55-24', locationId: '55-24' }, stops),
+    '/?stop=31&tab=cameras&camera=139',
+  )
+  // Переход из открытой карточки остановки с ?stop=31 сохраняет ту же остановку даже до загрузки справочника
+  assert.equal(
+    alertStopMapHref({ cameraIndex: 10140, placeKey: undefined, locationId: null, explicitStopId: 31 }, []),
+    '/?stop=31&tab=cameras&camera=10140',
+  )
+  assert.equal(
+    alertStopMapHref({ cameraIndex: null, placeKey: undefined, locationId: null, explicitStopId: null }, stops),
+    null,
+  )
+  assert.equal(controllerAlertStopMapHref(31), '/?stop=31&tab=sensors')
+  assert.equal(controllerAlertStopMapHref(null), null)
+})
 
 test('camera and sensor rows link to their stop on the map, a device without a stop has no link', () => {
   const camera = { equipment_type: 'camera', equipment_id: 151, bus_stop_id: 12, location_id: '36-23' }

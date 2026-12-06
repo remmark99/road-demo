@@ -6,6 +6,11 @@ import {
     isStopSafetyAlertType,
     type StopSafetyAlertType,
 } from "@/lib/stop-analytics-config"
+export {
+    RUSSIAN_ALERT_MESSAGES,
+    getRussianAlertMessage,
+    isTrashOverflowAlertType,
+} from "@/lib/notifications/alert-messages"
 
 export interface FetchAlertsOptions {
     moduleName?: string
