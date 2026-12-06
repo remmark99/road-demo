@@ -3,18 +3,26 @@
 import { useCallback, useRef, useState, useEffect } from "react"
 import Link from "next/link"
 import type { Camera, Alert } from "@/lib/types"
-import { fetchAlertsByCamera, ALERT_TYPE_CONFIG } from "@/lib/api/alerts"
+import { fetchAlertsByCamera, ALERT_TYPE_CONFIG, getRussianAlertMessage, isTrashOverflowAlertType } from "@/lib/api/alerts"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
-import { Video, Wifi, WifiOff, Loader2, Bell, Truck, Snowflake, ChevronRight, Clock } from "lucide-react"
+import { Video, Wifi, WifiOff, Loader2, Bell, Truck, Snowflake, ChevronRight, Clock, Cigarette, PersonStanding, PackageSearch, Dog, Trash2, SprayCan, CameraOff, Camera as CameraIcon } from "lucide-react"
 import { connectHls } from "@/lib/video/hls-playback"
 import { connectWhep } from "@/lib/video/whep-playback"
 
 const alertIcons: Record<string, typeof Truck> = {
   snowplow: Truck,
-  canny: Snowflake
+  canny: Snowflake,
+  smoking: Cigarette,
+  lying_person: PersonStanding,
+  abandoned_object: PackageSearch,
+  dogs_without_people: Dog,
+  bin_full: Trash2,
+  vandalism: SprayCan,
+  camera_offline: CameraOff,
+  camera_online: CameraIcon,
 }
 
 interface VideoModalProps {
@@ -38,7 +46,15 @@ export function VideoModal({ camera, onClose }: VideoModalProps) {
   )
 }
 
-export function CameraDetails({ camera, showHeading = true }: { camera: Camera; showHeading?: boolean }) {
+export function CameraDetails({
+  camera,
+  showHeading = true,
+  stopId,
+}: {
+  camera: Camera
+  showHeading?: boolean
+  stopId?: number | null
+}) {
   const streamCleanupRef = useRef<(() => void) | null>(null)
   const [startupMs, setStartupMs] = useState<number | null>(null)
   const [streamStatus, setStreamStatus] = useState<"loading" | "online" | "offline">("loading")
@@ -219,7 +235,7 @@ export function CameraDetails({ camera, showHeading = true }: { camera: Camera; 
               <Bell className="h-4 w-4 text-muted-foreground" />
               Недавние события
             </h3>
-            <Link href={`/notifications?camera=${camera.cameraIndex}`}>
+            <Link href={`/notifications?camera=${camera.cameraIndex}${(stopId ?? camera.busStopId) != null ? `&stop=${stopId ?? camera.busStopId}` : ""}`}>
               <Button variant="ghost" size="sm" className="text-xs">
                 Все уведомления
                 <ChevronRight className="h-3 w-3 ml-1" />
@@ -238,12 +254,17 @@ export function CameraDetails({ camera, showHeading = true }: { camera: Camera; 
           ) : (
             <div className="space-y-2 overflow-hidden">
               {recentAlerts.map(alert => {
-                const config = ALERT_TYPE_CONFIG[alert.alert_type] || ALERT_TYPE_CONFIG.canny
-                const Icon = alertIcons[alert.alert_type] || Snowflake
+                const trashOverflow = isTrashOverflowAlertType(alert.alert_type)
+                const config = ALERT_TYPE_CONFIG[alert.alert_type]
+                  || (trashOverflow ? ALERT_TYPE_CONFIG.bin_full : { label: "Неизвестное событие", color: "text-muted-foreground bg-muted" })
+                const Icon = alertIcons[alert.alert_type] || (trashOverflow ? Trash2 : Bell)
+                const effectiveStopId = stopId ?? camera.busStopId
+                const isEquipmentAlert = alert.alert_type === "camera_offline" || alert.alert_type === "camera_online"
+                const eventHref = `/notifications?camera=${camera.cameraIndex}&alertId=${alert.id}${effectiveStopId != null ? `&stop=${effectiveStopId}` : ""}${isEquipmentAlert ? "&kind=all" : ""}`
                 return (
                   <Link
                     key={alert.id}
-                    href={`/notifications?camera=${camera.cameraIndex}&alertId=${alert.id}`}
+                    href={eventHref}
                     className="flex items-center gap-3 p-2 rounded-lg bg-secondary/50 hover:bg-secondary transition-colors overflow-hidden cursor-pointer"
                   >
                     <div className={`p-1.5 rounded shrink-0 ${config.color}`}>
@@ -251,7 +272,7 @@ export function CameraDetails({ camera, showHeading = true }: { camera: Camera; 
                     </div>
                     <div className="flex-1 min-w-0 overflow-hidden">
                       <div className="text-sm font-medium truncate">{config.label}</div>
-                      <div className="text-xs text-muted-foreground truncate">{alert.message}</div>
+                      <div className="text-xs text-muted-foreground truncate">{getRussianAlertMessage(alert, config.label)}</div>
                     </div>
                     <div className="text-xs text-muted-foreground flex items-center gap-1 shrink-0">
                       <Clock className="h-3 w-3" />

@@ -18,7 +18,7 @@ import {
     subscribeMeasurements,
     type SensorReading,
 } from "@/lib/api/measurements"
-import { fetchControllerAlerts, type ControllerAlert } from "@/lib/api/controller-alerts"
+import { controllerAlertMessage, fetchControllerAlerts, type ControllerAlert } from "@/lib/api/controller-alerts"
 import type { BusStopSensorData } from "@/lib/api/bus-stops"
 import { ACTIVITY_STATUS_LABELS, isDeviation, resolveActivityStatus } from "@/lib/api/stop-activity"
 
@@ -70,10 +70,18 @@ function formatEventTime(isoString: string | null | undefined) {
     return `${date} ${event.time}`
 }
 
+function sameStopCameraIndex(a: number | undefined, b: number | undefined) {
+    if (a === undefined || b === undefined) return false
+    return a === b || (Math.max(a, b) >= 10000 && Math.abs(a - b) === 10000)
+}
+
 export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorTemperature = null }: BusStopModalProps) {
     const [selectedCameraId, setSelectedCameraId] = useState<string | null>(null)
+    useEffect(() => {
+        setSelectedCameraId(null)
+    }, [busStop?.id, busStop?.initialCameraIndex])
     const activeCamera = cameras.find(camera => camera.id === selectedCameraId)
-        ?? cameras.find(camera => camera.cameraIndex === busStop?.initialCameraIndex)
+        ?? cameras.find(camera => sameStopCameraIndex(camera.cameraIndex, busStop?.initialCameraIndex))
         ?? cameras[0]
     const [realReadings, setRealReadings] = useState<SensorReading[]>([])
     const [realAlerts, setRealAlerts] = useState<ControllerAlert[]>([])
@@ -213,7 +221,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                     </DialogDescription>
                 </DialogHeader>
 
-                <Tabs defaultValue={sensorsOnlyView ? "sensors" : busStop.initialTab ?? "cameras"}>
+                <Tabs key={`${busStop.id}-${busStop.initialTab ?? "cameras"}`} defaultValue={sensorsOnlyView ? "sensors" : busStop.initialTab ?? "cameras"}>
                     <TabsList className="w-full" aria-label="Информация об остановке">
                         {!sensorsOnlyView && <TabsTrigger value="cameras">Камеры ({cameras.length})</TabsTrigger>}
                         <TabsTrigger value="sensors">Датчики</TabsTrigger>
@@ -231,7 +239,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                                 ))}
                             </div>
                         )}
-                        {activeCamera ? <CameraDetails key={activeCamera.id} camera={activeCamera} /> : (
+                        {activeCamera ? <CameraDetails key={activeCamera.id} camera={activeCamera} stopId={busStop.id} /> : (
                             <div className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">
                                 К этой остановке пока не подключены камеры.
                             </div>
@@ -358,7 +366,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                                                             : "text-foreground"
                                                     }
                                                 >
-                                                    {alert.message || `Событие элемента ${alert.element}`}
+                                                    {controllerAlertMessage(alert)}
                                                 </span>
                                                 <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">
                                                     {formatEventTime(alert.created_at)}
