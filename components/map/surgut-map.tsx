@@ -308,10 +308,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   const [parksData, setParksData] = useState<any>(null)
   const [anchorsData, setAnchorsData] = useState<AnchorsGeoJSON | null>(null)
   const [tkoSitesData, setTkoSitesData] = useState<TkoSitesGeoJSON | null>(null)
-  const [heatmapLoading, setHeatmapLoading] = useState(false)
-  const [heatmapData, setHeatmapData] = useState<BusStopHeatmapResult | null>(null)
   const [heatmapMode, setHeatmapMode] = useMapPreference<"safety" | "occupancy">("heatmapMode", "safety")
-  const [occupancyData, setOccupancyData] = useState<BusStopOccupancyHeatmapResult | null>(null)
 
   // Filter States
   const [cameraFilters, setCameraFilters] = useMapPreference("cameraFilters", { online: true, offline: false })
@@ -1559,7 +1556,6 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       // fetchBusStopHeatmapData is called in a separate effect below
     } else {
       setBusStopsData({ type: "FeatureCollection", features: [] })
-      setHeatmapData(null)
     }
 
     if (hasModule('parks')) {
@@ -2109,20 +2105,61 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
     }
   }, [mapLoaded, smartTransportStops, showSmartTransportStops, hasModule, addSmartTransportStops])
 
+  // Keep the historical cutoff on the slider's 15-minute grid.
+  const heatmapAt = historicalAt ? Math.floor(Date.parse(historicalAt) / HEATMAP_STEP_MS) * HEATMAP_STEP_MS : null
+  const heatmapEnabled = showHeatmap && hasModule('stops')
+  const heatmapRequest = useMemo(() => heatmapEnabled ? {
+    mode: heatmapMode, hours: heatmapTimeWindow, types: heatmapAlertTypes, at: heatmapAt,
+  } : null, [heatmapEnabled, heatmapMode, heatmapTimeWindow, heatmapAlertTypes, heatmapAt])
+  const [heatmapResult, setHeatmapResult] = useState<{
+    request: NonNullable<typeof heatmapRequest>
+  } & (
+    | { status: "safety"; data: BusStopHeatmapResult }
+    | { status: "occupancy"; data: BusStopOccupancyHeatmapResult }
+    | { status: "error" }
+  ) | null>(null)
+  // Don't render a previous window or mode, even before its effect is cleaned up.
+  const currentResult = heatmapResult?.request === heatmapRequest ? heatmapResult : null
+  const heatmapLoading = !!heatmapRequest && !currentResult
+  const heatmapData = currentResult?.status === "safety" ? currentResult.data : null
+  const occupancyData = currentResult?.status === "occupancy" ? currentResult.data : null
+
+  useEffect(() => {
+    if (!heatmapRequest) return
+    const controller = new AbortController()
+    const { signal } = controller
+    const { mode, hours, types, at: cutoff } = heatmapRequest
+    const at = cutoff === null ? undefined : new Date(cutoff)
+    let pending = false
+    const refresh = async () => {
+      if (pending || signal.aborted) return
+      pending = true
+      setHeatmapResult(null)
+      try {
+        const result = mode === "safety"
+          ? { status: mode, data: await fetchBusStopHeatmapData(hours, types, at, signal) } as const
+          : { status: mode, data: await fetchBusStopOccupancyHeatmapData(hours, at, signal) } as const
+        if (!signal.aborted) setHeatmapResult({ request: heatmapRequest, ...result })
+      } catch {
+        if (!signal.aborted) setHeatmapResult({ request: heatmapRequest, status: "error" })
+      } finally {
+        pending = false
+      }
+    }
+    void refresh()
+    const timer = at ? undefined : setInterval(refresh, 5 * 60_000)
+    return () => { controller.abort(); clearInterval(timer) }
+  }, [heatmapRequest])
+
   // Sync heatmap data to the GeoJSON source
   useEffect(() => {
-    if (!map.current || !mapLoaded || !busStopsData) return
+    if (!map.current || !mapLoaded) return
     const source = map.current.getSource("bus-stops-heatmap") as maplibregl.GeoJSONSource
     if (!source) return
-    if (map.current.getLayer("bus-stops-heatmap-layer")) {
-      map.current.setLayoutProperty("bus-stops-heatmap-layer", "visibility",
-        showHeatmap && hasModule("stops") ? "visible" : "none")
-    }
 
     let features: any[] = []
 
-    if (heatmapMode === "safety") {
-      if (!heatmapData) return
+    if (busStopsData && heatmapData) {
       const maxCount = heatmapData.maxAlertCount || 1
 
       // Build GeoJSON features: one point per bus stop with alertWeight
@@ -2143,8 +2180,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
           }
         })
         .filter(Boolean)
-    } else {
-      if (!occupancyData) return
+    } else if (busStopsData && occupancyData) {
       const maxAverage = occupancyData.maxAveragePeople || 1
 
       // Build GeoJSON features: one point per bus stop with alertWeight
@@ -2174,42 +2210,12 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       map.current.setLayoutProperty(
         "bus-stops-heatmap-layer",
         "visibility",
-        showHeatmap && hasModule("stops") ? "visible" : "none"
+        heatmapEnabled && features.length ? "visible" : "none"
       )
     }
-  }, [heatmapData, occupancyData, heatmapMode, busStopsData, mapLoaded, showHeatmap, addBusStopHeatmap, hasModule])
+  }, [heatmapData, occupancyData, busStopsData, mapLoaded, heatmapEnabled])
 
-  // Тепловая карта идёт за слайдером: окно «N часов до выбранного момента».
-  // Момент округляется до 15 минут, чтобы протяжка слайдера не слала запрос на каждый шаг.
-  const heatmapAt = historicalAt ? Math.floor(Date.parse(historicalAt) / HEATMAP_STEP_MS) * HEATMAP_STEP_MS : null
-  useEffect(() => {
-    if (!hasModule('stops') || !showHeatmap) { setHeatmapLoading(false); return }
-    let active = true
-    let pending = false
-    const at = heatmapAt === null ? undefined : new Date(heatmapAt)
-    const refresh = async () => {
-      if (pending) return
-      pending = true
-      setHeatmapLoading(true)
-      try {
-        if (heatmapMode === "safety") {
-          const data = await fetchBusStopHeatmapData(heatmapTimeWindow, heatmapAlertTypes, at)
-          if (active) setHeatmapData(data)
-        } else {
-          const data = await fetchBusStopOccupancyHeatmapData(heatmapTimeWindow, at)
-          if (active) setOccupancyData(data)
-        }
-      } catch {
-        if (active) { setHeatmapData(null); setOccupancyData(null) }
-      } finally {
-        pending = false
-        if (active) setHeatmapLoading(false)
-      }
-    }
-    void refresh()
-    const timer = at ? undefined : setInterval(refresh, 5 * 60_000)
-    return () => { active = false; clearInterval(timer) }
-  }, [hasModule, showHeatmap, heatmapMode, heatmapTimeWindow, heatmapAlertTypes, heatmapAt])
+
 
   // Статусы датчиков и камер остановок меняются постоянно — перечитываем раз в минуту,
   // пока вкладка на экране. Геометрия при этом берётся из кэша, обновляется только статус.
@@ -2746,6 +2752,12 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
         </div>
       )}
 
+      {currentResult?.status === "error" && (
+        <div role="alert" className="pointer-events-none absolute left-1/2 top-28 z-20 -translate-x-1/2 rounded-md border bg-background px-3 py-1.5 text-sm text-destructive shadow">
+          Не удалось загрузить тепловую карту
+        </div>
+      )}
+
       {mapError && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/85 p-6 text-center">
           <div className="max-w-md space-y-2">
@@ -2896,11 +2908,11 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                     </PopoverContent>
                   </Popover>
                 </div>
-                {showHeatmap && (
+                {(heatmapData || occupancyData) && (
                   <div className="text-xs text-muted-foreground pl-6 -mt-1">
                     {heatmapMode === "safety" && heatmapData
                       ? `${heatmapData.totalAlerts} событий за ${heatmapTimeWindow} ч${heatmapAt !== null ? ` до ${new Date(heatmapAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`
-                      : "Загруженность по датчикам пассажиропотока"}
+                      : occupancyData?.entries.length ? "Загруженность по датчикам пассажиропотока" : "Нет данных за выбранный период"}
                   </div>
                 )}
                 {!stopConditionsSlot && stopConditionsBlock}
