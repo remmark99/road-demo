@@ -2,6 +2,7 @@
 
 import { preserveMapOverlays } from "@/lib/map-style-overlays"
 import type { OutdoorTemperature } from "@/lib/sokol-temperature"
+import { StopClusterPopup, type StopCluster } from "./stop-cluster-popup"
 import { SokolTemperature } from "./sokol-temperature"
 
 import { useCallback, useEffect, useRef, useState, useMemo } from "react"
@@ -292,6 +293,16 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
   const map = useRef<maplibregl.Map | null>(null)
   const [selectedCamera, setSelectedCamera] = useState<Camera | null>(null)
   const [selectedBusStop, setSelectedBusStop] = useState<SelectedBusStop | null>(null)
+
+  const [stopCluster, setStopCluster] = useState<StopCluster | null>(null)
+  const closeStopCluster = useCallback(() => setStopCluster(null), [])
+
+  function selectClusterStop(stop: SelectedBusStop) {
+    closeStopCluster()
+    setSelectedCamera(null)
+    setSelectedBusStop(stop)
+  }
+
   const { modules, hasModule, sensorsOnly, loading: modulesLoading } = useModuleAccess()
   const { city } = useCity()
   const [isDark, setIsDark] = useState(true)
@@ -717,71 +728,31 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
 
     // Click on a cluster to zoom in
     map.current.on("click", `${sourceId}-clusters`, (e) => {
-      const features = map.current?.queryRenderedFeatures(e.point, {
-        layers: [`${sourceId}-clusters`]
-      })
-      if (!features?.length) return
+      const instance = map.current
+      if (!instance) return
 
-      const clusterId = features[0].properties.cluster_id
-      const source = map.current?.getSource(sourceId) as maplibregl.GeoJSONSource
+      const [cluster] = instance.queryRenderedFeatures(e.point, { layers: [`${sourceId}-clusters`] })
+      if (!cluster || cluster.geometry.type !== "Point") return
 
-      source.getClusterExpansionZoom(clusterId).then(async zoom => {
-        if (zoom > 18 || map.current!.getZoom() >= 18) {
-          // Max zoom reached, spiderify bus stops inside popup
-          const leaves = await source.getClusterLeaves(clusterId, 100, 0)
+      const coordinates = cluster.geometry.coordinates as [number, number]
+      const { cluster_id: id, point_count: count } = cluster.properties
+      const source = instance.getSource(sourceId) as maplibregl.GeoJSONSource
 
-          let html = `<div class="p-2 min-w-48"><div class="font-bold mb-2 text-sm border-b pb-1">Остановки (${leaves.length}):</div><div class="space-y-1">`
-          leaves.forEach((f: any, index: number) => {
-            const props = f.properties
-            const colorClass = props.has_equipment === false
-              ? 'bg-blue-500'
-              : props.incident
-                ? 'bg-red-500'
-                : props.activity_status === 'active'
-                  ? 'bg-green-500'
-                  : props.activity_status === 'partial'
-                    ? 'bg-yellow-500'
-                    : 'bg-gray-400'
-            html += `<div class="bus-stop-cluster-row flex items-center gap-2 text-xs p-1.5 hover:bg-muted cursor-pointer rounded" data-index="\${index}">
-               <div class="w-2 h-2 rounded-full \${colorClass}"></div>
-               <span class="truncate max-w-[150px] font-medium">\${props.name || 'Остановка'}</span>
-             </div>`
-          })
-          html += `</div></div>`
+      source.getClusterExpansionZoom(id).then(async zoom => {
+        if (map.current !== instance) return
 
-          const popupContent = document.createElement("div")
-          popupContent.innerHTML = html
-
-          const rows = popupContent.querySelectorAll('.bus-stop-cluster-row')
-          rows.forEach((row, i) => {
-            row.addEventListener('click', () => {
-              const props = leaves[i].properties as any
-              clusterPopup.remove()
-              setSelectedCamera(null)
-              setSelectedBusStop({
-                id: Number(props.id),
-                name: props.name,
-                description: props.description,
-                address: props.address,
-                sensor_data: {
-                  ...props
-                }
-              })
-            })
-          })
-
-          const clusterPopup = new maplibregl.Popup({ closeOnClick: true, maxWidth: '250px' })
-            .setDOMContent(popupContent)
-            .setLngLat((features[0].geometry as any).coordinates)
-            .addTo(map.current!)
-
-        } else {
-          map.current?.easeTo({
-            center: (features[0].geometry as any).coordinates,
-            zoom: Math.min(zoom, 18),
-          })
+        if (zoom <= 18 && instance.getZoom() < 18) {
+          instance.easeTo({ center: coordinates, zoom })
+          return
         }
-      }).catch((err) => console.error(err))
+
+        const leaves = await source.getClusterLeaves(id, count, 0)
+        if (map.current !== instance) return
+
+        // The GeoJSON source keeps both sensor_data and its flattened map-style fields.
+        const stops = leaves.map(leaf => leaf.properties as BusStopProperties)
+        setStopCluster({ map: instance, coordinates, stops })
+      }).catch(console.error)
     })
 
     map.current.on("mouseenter", `${sourceId}-clusters`, () => {
@@ -2998,6 +2969,15 @@ export function SurgutMap({ selectedTime, timelineRange, statusOverride, hovered
       </div>
 
       {stopConditionsSlot && stopConditionsBlock && createPortal(stopConditionsBlock, stopConditionsSlot)}
+
+      {stopCluster && (
+        <StopClusterPopup
+          cluster={stopCluster}
+          onClose={closeStopCluster}
+          onSelect={selectClusterStop}
+        />
+      )}
+
       <VideoModal
         camera={selectedBusStop ? null : selectedCamera}
         onClose={() => setSelectedCamera(null)}

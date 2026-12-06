@@ -1,0 +1,11 @@
+{
+  "name": "road-demo-tests",
+  "private": true,
+  "scripts": {
+    "test:stop-cluster-list": "node --test stop-cluster-list.test.cjs"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "tsx": "4.23.15"
+  }
+}
