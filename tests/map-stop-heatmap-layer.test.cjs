@@ -17,7 +17,7 @@ for (const mode of ['safety', 'occupancy']) {
       [1, first / 4, stops[0].geometry], [2, 1, stops[1].geometry],
     ])
     assert.equal(layer.total, first + 4)
-    if (mode === 'occupancy') assert.equal(layer.occupancyCaption, 'Загруженность по датчикам пассажиропотока')
+    assert.equal(layer.occupancyCaption, null)
     assert.deepEqual(buildStopHeatmapLayer(stops.slice(2), result), {
       features: [], total: 0, occupancyCaption: mode === 'occupancy' ? 'По замерам на выбранных остановках за этот период пассажиров не было' : null,
     })
