@@ -7,6 +7,7 @@ export type AuditAction =
     | 'user.create'
     | 'user.update'
     | 'user.delete'
+    | 'user.password_reset'
     | 'setting.update'
     | 'setting.reset'
 

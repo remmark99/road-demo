@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { Navigation } from "@/components/navigation"
-import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, Camera, SlidersHorizontal, ScrollText } from "lucide-react"
+import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, Camera, SlidersHorizontal, ScrollText, KeyRound, Check } from "lucide-react"
 import { useModuleAccess } from "@/components/providers/module-context"
 import { createClient } from "@/lib/supabase/client"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -55,6 +55,14 @@ export default function AdminPage() {
     const [deleteTarget, setDeleteTarget] = useState<Profile | null>(null)
     const [deleteAck, setDeleteAck] = useState(false)
     const [deleting, setDeleting] = useState(false)
+
+    // Reset Password State
+    const [resetTarget, setResetTarget] = useState<Profile | null>(null)
+    const [resetPassword, setResetPassword] = useState('')
+    const [resetPasswordConfirm, setResetPasswordConfirm] = useState('')
+    const [resetError, setResetError] = useState<string | null>(null)
+    const [resetting, setResetting] = useState(false)
+    const [resetDoneEmail, setResetDoneEmail] = useState<string | null>(null)
 
     useEffect(() => {
         fetchUsers()
@@ -287,6 +295,23 @@ export default function AdminPage() {
                     </div>
                 )}
 
+                {resetDoneEmail && (
+                    <div className="mb-6 p-4 border border-emerald-500/20 bg-emerald-500/10 rounded-xl flex items-center justify-between gap-3 text-emerald-400">
+                        <div className="flex items-center gap-2 text-sm">
+                            <Check className="h-4 w-4 shrink-0" />
+                            <span>Пароль для <strong>{resetDoneEmail}</strong> успешно обновлён.</span>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setResetDoneEmail(null)}
+                            className="p-1 hover:bg-white/10 rounded-md"
+                            aria-label="Закрыть уведомление"
+                        >
+                            <X className="h-4 w-4" />
+                        </button>
+                    </div>
+                )}
+
                 <Tabs defaultValue="users" className="space-y-6">
                     <TabsList>
                         <TabsTrigger value="licenses">Лицензии</TabsTrigger>
@@ -439,6 +464,19 @@ export default function AdminPage() {
                                                                     title="Редактировать модули"
                                                                 >
                                                                     <Edit2 className="h-4 w-4" />
+                                                                </button>
+                                                                <button
+                                                                    onClick={() => {
+                                                                        setResetTarget(u)
+                                                                        setResetPassword('')
+                                                                        setResetPasswordConfirm('')
+                                                                        setResetError(null)
+                                                                    }}
+                                                                    className="p-1.5 text-muted-foreground hover:bg-white/10 hover:text-foreground rounded-md transition-colors"
+                                                                    aria-label="Задать новый пароль"
+                                                                    title="Задать новый пароль"
+                                                                >
+                                                                    <KeyRound className="h-4 w-4" />
                                                                 </button>
                                                                 <button
                                                                     onClick={() => openDeleteDialog(u)}
@@ -608,6 +646,105 @@ export default function AdminPage() {
                             {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Удалить'}
                         </Button>
                     </div>
+                </DialogContent>
+            </Dialog>
+
+            <Dialog
+                open={resetTarget !== null}
+                onOpenChange={(open) => {
+                    if (!open && !resetting) {
+                        setResetTarget(null)
+                        setResetError(null)
+                    }
+                }}
+            >
+                <DialogContent className="sm:max-w-md text-foreground">
+                    <DialogHeader>
+                        <DialogTitle>Новый пароль пользователя</DialogTitle>
+                        <DialogDescription>
+                            Задайте новый пароль для {resetTarget?.email}. Действие будет зафиксировано в «Журнале действий».
+                        </DialogDescription>
+                    </DialogHeader>
+                    <form
+                        onSubmit={async (e) => {
+                            e.preventDefault()
+                            if (!resetTarget) return
+                            setResetError(null)
+                            if (resetPassword.length < 6) {
+                                setResetError('Пароль должен содержать не менее 6 символов')
+                                return
+                            }
+                            if (resetPassword !== resetPasswordConfirm) {
+                                setResetError('Пароли не совпадают')
+                                return
+                            }
+                            setResetting(true)
+                            try {
+                                const res = await fetch('/api/admin/users', {
+                                    method: 'PATCH',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({ id: resetTarget.id, password: resetPassword }),
+                                })
+                                const data = await res.json().catch(() => ({}))
+                                if (!res.ok) throw new Error(data.error || 'Не удалось обновить пароль')
+                                const targetEmail = resetTarget.email
+                                setResetTarget(null)
+                                setResetPassword('')
+                                setResetPasswordConfirm('')
+                                setResetDoneEmail(targetEmail)
+                            } catch (err: any) {
+                                setResetError(err.message || 'Не удалось обновить пароль')
+                            } finally {
+                                setResetting(false)
+                            }
+                        }}
+                        className="space-y-4 ym-hide-content"
+                    >
+                        <div className="space-y-2">
+                            <label htmlFor="reset-user-password" className="text-sm font-medium">Новый пароль</label>
+                            <Input
+                                id="reset-user-password"
+                                type="password"
+                                required
+                                minLength={6}
+                                value={resetPassword}
+                                onChange={(e) => setResetPassword(e.target.value)}
+                                placeholder="Минимум 6 символов"
+                                disabled={resetting}
+                            />
+                        </div>
+                        <div className="space-y-2">
+                            <label htmlFor="reset-user-password-confirm" className="text-sm font-medium">Повторите пароль</label>
+                            <Input
+                                id="reset-user-password-confirm"
+                                type="password"
+                                required
+                                minLength={6}
+                                value={resetPasswordConfirm}
+                                onChange={(e) => setResetPasswordConfirm(e.target.value)}
+                                placeholder="Повторите новый пароль"
+                                disabled={resetting}
+                            />
+                        </div>
+                        {resetError && <p className="text-sm text-red-400">{resetError}</p>}
+                        <div className="flex gap-3 pt-4 border-t border-border">
+                            <Button
+                                variant="outline"
+                                type="button"
+                                onClick={() => {
+                                    setResetTarget(null)
+                                    setResetError(null)
+                                }}
+                                disabled={resetting}
+                                className="flex-1"
+                            >
+                                Отмена
+                            </Button>
+                            <Button type="submit" disabled={resetting} className="flex-1 gap-2">
+                                {resetting ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Сохранить пароль'}
+                            </Button>
+                        </div>
+                    </form>
                 </DialogContent>
             </Dialog>
 

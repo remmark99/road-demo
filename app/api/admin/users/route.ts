@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
 import { denialMessage, writeAudit } from '@/lib/audit/log'
+import { validateAdminPasswordReset } from '@/lib/profile/password'
 
 // Create a Supabase client with the Service Role Key to bypass RLS and use Admin Auth methods
 const getAdminSupabase = () => {
@@ -438,6 +439,105 @@ export async function DELETE(request: Request) {
         }
 
         await auditDelete('success')
+
+        return NextResponse.json({ success: true })
+    } catch (error: any) {
+        return NextResponse.json({ error: error.message }, { status: 500 })
+    }
+}
+
+// PATCH set a new password for a user account (administrator reset)
+export async function PATCH(request: Request) {
+    try {
+        const guard = await verifyAdmin()
+        if ('denial' in guard) return guard.denial
+        const { actor } = guard
+
+        const body = await request.json().catch(() => null)
+        const rawId = typeof body?.id === 'string' ? body.id.trim() : ''
+        const id = rawId.toLowerCase()
+        const adminClient = getAdminSupabase()
+
+        if (!id || !UUID_PATTERN.test(id)) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.password_reset',
+                objectType: 'user',
+                objectId: rawId || null,
+                result: 'error',
+                error: !id ? 'Не указан пользователь' : 'Некорректный идентификатор пользователя',
+                request,
+            })
+            return NextResponse.json(
+                { error: !id ? 'Не указан пользователь' : 'Некорректный идентификатор пользователя' },
+                { status: 400 },
+            )
+        }
+
+        const checked = validateAdminPasswordReset(body?.password)
+        if (checked.error) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.password_reset',
+                objectType: 'user',
+                objectId: id,
+                result: 'error',
+                error: checked.error,
+                request,
+            })
+            return NextResponse.json({ error: checked.error }, { status: 400 })
+        }
+
+        const { data: target, error: lookupError } = await adminClient
+            .from('profiles')
+            .select('id, email, role')
+            .eq('id', id)
+            .maybeSingle()
+
+        if (lookupError) throw lookupError
+        if (!target) {
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.password_reset',
+                objectType: 'user',
+                objectId: id,
+                result: 'error',
+                error: 'Пользователь не найден',
+                request,
+            })
+            return NextResponse.json({ error: 'Пользователь не найден' }, { status: 404 })
+        }
+
+        const { error: updateError } = await adminClient.auth.admin.updateUserById(id, {
+            password: checked.password,
+        })
+        if (updateError) {
+            const status = updateError.status ?? 0
+            await writeAudit(adminClient, {
+                actor,
+                action: 'user.password_reset',
+                objectType: 'user',
+                objectId: id,
+                objectLabel: target.email ?? null,
+                result: 'error',
+                error: updateError.message,
+                request,
+            })
+            return NextResponse.json(
+                { error: updateError.message },
+                { status: status >= 400 && status < 500 ? 400 : 500 },
+            )
+        }
+
+        await writeAudit(adminClient, {
+            actor,
+            action: 'user.password_reset',
+            objectType: 'user',
+            objectId: id,
+            objectLabel: target.email ?? null,
+            details: { reset_by_admin: true },
+            request,
+        })
 
         return NextResponse.json({ success: true })
     } catch (error: any) {

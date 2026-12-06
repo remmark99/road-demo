@@ -15,6 +15,7 @@ import type { NotificationEventTypeOption } from "@/lib/notifications/catalog"
 import type { NotificationPreferencesResponse } from "@/lib/notifications/types"
 
 import { LicensePanel } from "@/components/licenses/license-panel"
+import { PasswordCard } from "@/components/settings/password-card"
 import { MAX_REPORT_PROMPT_CHARS } from "@/lib/assistant/limits"
 import type { ReportFormat } from "@/lib/reports/document"
 import { DEFAULT_REPORT_SCHEDULE, WEEKDAY_NAMES, describeSchedule, type ReportSchedule } from "@/lib/reports/schedule"
@@ -608,6 +609,9 @@ export default function SettingsPage() {
           </form>
         </CardContent>
       </Card>
+
+      {/* Password Change Card */}
+      <PasswordCard />
 
       {/* Module Visibility Toggles */}
       {allModules.length > 0 && (

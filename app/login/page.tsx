@@ -12,6 +12,7 @@ export default function LoginPage() {
     const [showPassword, setShowPassword] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const [loading, setLoading] = useState(false)
+    const [showForgotHelp, setShowForgotHelp] = useState(false)
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
@@ -92,12 +93,21 @@ export default function LoginPage() {
                         </div>
 
                         <div className="space-y-2">
-                            <label
-                                htmlFor="password"
-                                className="block text-sm font-medium text-white/60"
-                            >
-                                Пароль
-                            </label>
+                            <div className="flex items-center justify-between">
+                                <label
+                                    htmlFor="password"
+                                    className="block text-sm font-medium text-white/60"
+                                >
+                                    Пароль
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowForgotHelp((v) => !v)}
+                                    className="text-xs text-teal-400/80 hover:text-teal-300 transition-colors"
+                                >
+                                    Забыли пароль?
+                                </button>
+                            </div>
                             <div className="relative">
                                 <input
                                     id="password"
@@ -121,6 +131,12 @@ export default function LoginPage() {
                                 </button>
                             </div>
                         </div>
+
+                        {showForgotHelp && (
+                            <div className="p-3 rounded-xl bg-white/[0.04] border border-white/10 text-white/70 text-xs leading-relaxed">
+                                Для сброса забытого пароля обратитесь к администратору платформы — он задаст временный пароль, после чего вы сможете заменить его на свой в разделе «Настройки».
+                            </div>
+                        )}
 
                         {error && (
                             <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
