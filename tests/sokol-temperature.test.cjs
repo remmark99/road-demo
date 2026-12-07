@@ -116,6 +116,31 @@ test('archive route selects nearest past samples independently and only queries 
   assert.ok(options.signal)
 })
 
+test('period chart uses one hourly archive page including at most 337 rows, never live', async t => {
+  const { GET } = loadRoute()
+  const fetch = t.mock.method(global, 'fetch', async () => Response.json({ data: [
+    row(TIME, sample(4, '0')), row('2026-11-17T10:00:00Z', sample(4, 99)),
+    row('2026-11-10T08:00:00Z', sample(6, 90), sample(4, -5, 2)),
+    row(TIME, sample(4, '0')), // repeated timestamp is one chart point
+  ] }))
+  const request = (period, at = TIME) => new Request(`http://localhost/api/sokol-temperature?hours=${period}&at=${at}`)
+  for (const hours of [24, 48, 168, 336]) {
+    const res = await GET(request(hours))
+    assert.deepEqual(await res.json(), { samples: [[Date.parse(TIME), 0]] })
+    const url = new URL(fetch.mock.calls.at(-1).arguments[0])
+    assert.equal(url.pathname, '/api/v2/points/1')
+    assert.equal(url.searchParams.get('period_step'), '1h')
+    assert.equal(Number(url.searchParams.get('count_per_page')), hours + 1)
+    assert.equal(Date.parse(url.searchParams.get('start_date').replace(' ', 'T')+'Z'), Date.parse(TIME)-hours*3600000)
+  }
+  for (const req of [request(337), request(24, 'bad'), new Request('http://localhost/?hours=24')]) assert.equal((await GET(req)).status, 400)
+  assert.equal(fetch.mock.callCount(), 4)
+  fetch.mock.mockImplementation(async () => Response.json({data: []}))
+  assert.deepEqual(await (await GET(request(24))).json(), {samples: []})
+  fetch.mock.mockImplementation(async () => Response.json({}))
+  assert.equal((await GET(request(24))).status, 503)
+})
+
 test('invalid archive timestamps are rejected without an upstream request', async t => {
   const { GET } = loadRoute()
   const fetch = t.mock.method(global, 'fetch', async () => Response.json({ data: [] }))

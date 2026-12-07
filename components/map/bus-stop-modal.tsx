@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { type OutdoorTemperature } from "@/lib/sokol-temperature"
 import { PavilionTemperatureDelta, PavilionHumidityDelta } from "./sokol-temperature"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { StopTemperatureChart } from "./stop-temperature-chart"
 import { CameraDetails } from "./video-modal"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Button } from "@/components/ui/button"
@@ -132,9 +133,10 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
     if (!busStop) return null
 
     if (historicalAt) return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-        <DialogContent><DialogHeader><DialogTitle>{busStop.name || "Остановка"}</DialogTitle>
+        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{busStop.name || "Остановка"}</DialogTitle>
             <DialogDescription>Состояние связи на {new Date(historicalAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg" })} (UTC+5)</DialogDescription></DialogHeader>
             <p>{busStop.sensor_data?.has_controller ? busStop.sensor_data.sensors_history_known === false ? "Датчики: нет истории" : busStop.sensor_data.sensors_online ? "Датчики в сети" : "Датчики не в сети" : "Датчики не установлены"}</p>
+            <StopTemperatureChart stopId={busStop.id} historicalAt={historicalAt} />
             {cameras.map(camera => <p key={camera.id}>{camera.name}: {camera.historyStatus === "unknown" ? "нет истории" : camera.status === "online" ? "в сети" : "не в сети"}</p>)}
         </DialogContent>
     </Dialog>
@@ -246,6 +248,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                         )}
                     </TabsContent>
                     <TabsContent value="sensors">
+                    {!sensorsOnlyView && <StopTemperatureChart stopId={busStop.id} />}
                 <div className="py-4">
                     {!hasEquipment && activityStatus !== "unknown" ? (
                         <div className="flex flex-col items-center justify-center p-8 text-center bg-muted/50 rounded-lg border border-dashed">

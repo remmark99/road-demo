@@ -17,6 +17,8 @@ import {
     sensorCityDay,
     sensorSampleWindows,
 } from "@/lib/sensor-history-period"
+import { parseArchiveInstant } from "@/lib/sokol-temperature"
+import { isTemperatureHours } from "@/lib/temperature-period"
 import { createClient } from "@/lib/supabase/server"
 
 export const dynamic = "force-dynamic"
@@ -137,15 +139,26 @@ export async function GET(request: NextRequest) {
 
     const params = request.nextUrl.searchParams
     const now = new Date()
+    const chartOnly = params.has("hours") || params.has("at")
     let from: Date
     let to: Date
     let busStopIds: number[] | null
     try {
-        const today = sensorCityDay(now)
-        const bounds = sensorCalendarBounds(params.get("from") ?? today, params.get("to") ?? today)!
-        from = bounds.from
-        to = bounds.to > now ? now : bounds.to
         busStopIds = parseBusStopIds(params.get("busStopIds"))
+        if (chartOnly) {
+            const at = parseArchiveInstant(params.get("at"))
+            const hours = Number(params.get("hours"))
+            if (at === null || at > now.getTime() || !isTemperatureHours(hours) || busStopIds?.length !== 1) {
+                throw new Error("Некорректный период или остановка")
+            }
+            from = new Date(at - hours * 3600_000)
+            to = new Date(at)
+        } else {
+            const today = sensorCityDay(now)
+            const bounds = sensorCalendarBounds(params.get("from") ?? today, params.get("to") ?? today)!
+            from = bounds.from
+            to = bounds.to > now ? now : bounds.to
+        }
     } catch (error) {
         return jsonError(error instanceof Error ? error.message : "Некорректный запрос", 400)
     }
@@ -156,7 +169,7 @@ export async function GET(request: NextRequest) {
         const supabase = await createClient()
 
         // ── Stop labels for the dropdown (controller stops) + referenced stops. ──
-        const { data: controllerStops } = await supabase
+        const { data: controllerStops } = chartOnly ? { data: [] } : await supabase
             .from("bus_stops")
             .select("id,name,short_name,description,address")
             .not("ip_address", "is", null)
@@ -196,6 +209,9 @@ export async function GET(request: NextRequest) {
                 chartRows.push(...rows)
             }
         }
+
+        const series = aggregateAcrossStops(chartRows, bucketMinutes)
+        if (chartOnly) return NextResponse.json({ bucketMinutes, series: series.filter(point => point.category === "temperature") })
 
         // ── Table: newest readings (all charted sensors). ──
         const recentRows: StopSensorHistoryRow[] = chartRows
@@ -255,8 +271,6 @@ export async function GET(request: NextRequest) {
                 updatedAt: row.updated_at,
             }))
             .sort((left, right) => left.status.localeCompare(right.status) || left.busStopLabel.localeCompare(right.busStopLabel, "ru"))
-
-        const series = aggregateAcrossStops(chartRows, bucketMinutes)
 
         const sensors: StopSensorOption[] = [
             { key: "temperature", busStopId: 0, element: 13, address: 0, category: "temperature", name: "Температура" },
