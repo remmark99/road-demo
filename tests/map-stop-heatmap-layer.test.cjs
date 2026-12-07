@@ -1,6 +1,16 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { buildStopHeatmapLayer } = require('../lib/map-stop-heatmap-layer.ts')
+const { buildStopHeatmapLayer, describeHeatmap } = require('../lib/map-stop-heatmap-layer.ts')
+
+test('caption attributes totals to the displayed query, not the pending or failed one', () => {
+  const shown = { request: {hours:24}, until:Date.UTC(2026,11,7), result:{status:'safety'} }
+  for (const error of [false,true]) {
+    const text = describeHeatmap(shown, {total:21, features:[{}], occupancyCaption:null}, 48, true, error)
+    assert.match(text, /Показано: окно 24 ч/); assert.match(text, /Зарегистрировано событий: 21/)
+    assert.match(text, error ? /Не удалось загрузить окно 48 ч/ : /Загружается окно 48 ч/)
+    assert.match(text, /полнота наблюдения неизвестна/)
+  }
+})
 
 const stop = id => ({ properties: { id, name: `Stop ${id}` }, geometry: { type: 'Point', coordinates: [73 + id / 1000, 61] } })
 const stops = [1, 2, 3, 4, 5, 6, 7].map(stop)
@@ -17,9 +27,13 @@ for (const mode of ['safety', 'occupancy']) {
       [1, first / 4, stops[0].geometry], [2, 1, stops[1].geometry],
     ])
     assert.equal(layer.total, first + 4)
-    assert.equal(layer.occupancyCaption, null)
+    if (mode === 'occupancy') {
+      assert.match(layer.occupancyCaption, /Остановок с замерами: 3 из 7/)
+      assert.match(layer.occupancyCaption, /окон замеров: 3/)
+      assert.match(layer.occupancyCaption, /среднее по окнам: 1,42 чел/)
+    } else assert.equal(layer.occupancyCaption, null)
     assert.deepEqual(buildStopHeatmapLayer(stops.slice(2), result), {
-      features: [], total: 0, occupancyCaption: mode === 'occupancy' ? 'По замерам на выбранных остановках за этот период пассажиров не было' : null,
+      features: [], total: 0, occupancyCaption: mode === 'occupancy' ? 'Остановок с замерами: 1 из 5; окон замеров: 1; среднее по окнам: 0 чел.' : null,
     })
     assert.deepEqual(buildStopHeatmapLayer([], result), {
       features: [], total: 0, occupancyCaption: mode === 'occupancy' ? 'Нет замеров для выбранных остановок за этот период' : null,

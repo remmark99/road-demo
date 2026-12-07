@@ -61,7 +61,7 @@ test('successful empty windows have zero totals without a fallback lookup', asyn
   assert.deepEqual(await api.fetchBusStopHeatmapData(2, [], at), { entries: [], totalAlerts: 0, maxAlertCount: 0 })
   assert.deepEqual(await api.fetchBusStopOccupancyHeatmapData(2, at), { entries: [], totalPeople: 0, maxAveragePeople: 0 })
   assert.deepEqual(api.calls, [
-    { name: 'map_stop_alert_heatmap', args: { ...bounds, p_types: defaults } },
+    // Explicitly deselecting every event type must not query the default set.
     { name: 'map_stop_occupancy_heatmap', args: bounds },
   ])
 })

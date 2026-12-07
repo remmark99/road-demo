@@ -28,9 +28,10 @@ export async function fetchBusStopHeatmapData(
     at?: Date,
     signal?: AbortSignal,
 ): Promise<BusStopHeatmapResult> {
+    if (alertTypes?.length === 0) return { entries: [], totalAlerts: 0, maxAlertCount: 0 }
     const query = supabase.rpc('map_stop_alert_heatmap', {
         ...heatmapWindow(hoursBack, at),
-        p_types: alertTypes?.length ? alertTypes : ALERT_CATEGORIES.bus_stop_monitoring.types,
+        p_types: alertTypes ?? ALERT_CATEGORIES.bus_stop_monitoring.types,
     })
     const { data, error } = await (signal ? query.abortSignal(signal) : query)
     if (error) throw error

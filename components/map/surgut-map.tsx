@@ -20,7 +20,8 @@ import { fetchRoadsGeoJSON, HIGHWAY_CONFIG, type RoadsGeoJSON } from "@/lib/api/
 import { fetchBusStopsGeoJSON, STOP_STATUS_REFRESH_MS, toSensorsOnlyStops, type BusStopProperties, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
 import { ACTIVITY_STATUS_LABELS, type StopActivityStatus } from "@/lib/api/stop-activity"
 import { fetchBusStopHeatmapData, fetchBusStopOccupancyHeatmapData } from "@/lib/api/bus-stop-heatmap"
-import { buildStopHeatmapLayer, type StopHeatmapResult } from "@/lib/map-stop-heatmap-layer"
+import { buildStopHeatmapLayer, describeHeatmap } from "@/lib/map-stop-heatmap-layer"
+import { useStopHeatmap, type HeatmapRequest } from "@/lib/hooks/use-stop-heatmap"
 import { fetchParksGeoJSON } from "@/lib/api/parks"
 import { fetchSmartTransportStops, SMART_TRANSPORT_MATCH_RADIUS_M, type SmartTransportStopsGeoJSON } from "@/lib/api/smart-transport-stops"
 import { fetchAnchorsGeoJSON } from "@/lib/api/anchors"
@@ -171,6 +172,12 @@ function tkoStatusPillHtml(status: string | undefined): string {
   return `<span class="map-popup-pill" style="background:${color}1f;color:${color};border-color:${color}40">
     <span class="map-popup-pill-dot" style="background:${color}"></span>${label}
   </span>`
+}
+
+async function loadStopHeatmap({ mode, hours, types }: HeatmapRequest, at: Date, signal: AbortSignal) {
+  return mode === "safety"
+    ? { status: mode, data: await fetchBusStopHeatmapData(hours, types, at, signal) } as const
+    : { status: mode, data: await fetchBusStopOccupancyHeatmapData(hours, at, signal) } as const
 }
 
 // Шаг, с которым тепловая карта следует за слайдером времени.
@@ -2102,45 +2109,10 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   // Keep the historical cutoff on the slider's 15-minute grid.
   const heatmapAt = historicalAt ? Math.floor(Date.parse(historicalAt) / HEATMAP_STEP_MS) * HEATMAP_STEP_MS : null
   const heatmapEnabled = showHeatmap && hasModule('stops')
-  const heatmapRequest = useMemo(() => heatmapEnabled ? {
+  const {shown, loading: heatmapLoading, error: heatmapError} = useStopHeatmap(heatmapEnabled ? {
     mode: heatmapMode, hours: heatmapTimeWindow, types: heatmapAlertTypes, at: heatmapAt,
-  } : null, [heatmapEnabled, heatmapMode, heatmapTimeWindow, heatmapAlertTypes, heatmapAt])
-  const [heatmapResult, setHeatmapResult] = useState<({
-    request: NonNullable<typeof heatmapRequest>
-  } & StopHeatmapResult) | null>(null)
-  // Don't render a previous window or mode, even before its effect is cleaned up.
-  const currentResult = heatmapResult?.request === heatmapRequest ? heatmapResult : null
-  const heatmapLoading = !!heatmapRequest && !currentResult
-  const heatmapData = currentResult?.status === "safety" ? currentResult.data : null
-  const occupancyData = currentResult?.status === "occupancy" ? currentResult.data : null
-
-  useEffect(() => {
-    if (!heatmapRequest) return
-    const controller = new AbortController()
-    const { signal } = controller
-    const { mode, hours, types, at: cutoff } = heatmapRequest
-    const at = cutoff === null ? undefined : new Date(cutoff)
-    let pending = false
-    const refresh = async () => {
-      if (pending || signal.aborted) return
-      pending = true
-      setHeatmapResult(null)
-      try {
-        const result = mode === "safety"
-          ? { status: mode, data: await fetchBusStopHeatmapData(hours, types, at, signal) } as const
-          : { status: mode, data: await fetchBusStopOccupancyHeatmapData(hours, at, signal) } as const
-        if (!signal.aborted) setHeatmapResult({ request: heatmapRequest, ...result })
-      } catch {
-        if (!signal.aborted) setHeatmapResult({ request: heatmapRequest, status: "error" })
-      } finally {
-        pending = false
-      }
-    }
-    void refresh()
-    const timer = at ? undefined : setInterval(refresh, 5 * 60_000)
-    return () => { controller.abort(); clearInterval(timer) }
-  }, [heatmapRequest])
-
+  } : null, loadStopHeatmap)
+  const currentResult = shown?.result ?? null
   const heatmapLayer = useMemo(() => buildStopHeatmapLayer(filteredFeatures, currentResult), [filteredFeatures, currentResult])
 
   // Sync heatmap data to the GeoJSON source
@@ -2698,7 +2670,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
         </div>
       )}
 
-      {currentResult?.status === "error" && (
+      {heatmapError && (
         <div role="alert" className="pointer-events-none absolute left-1/2 top-28 z-20 -translate-x-1/2 rounded-md border bg-background px-3 py-1.5 text-sm text-destructive shadow">
           Не удалось загрузить тепловую карту
         </div>
@@ -2854,11 +2826,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                     </PopoverContent>
                   </Popover>
                 </div>
-                {((heatmapMode === "safety" && heatmapData) || heatmapLayer.occupancyCaption) && (
+                {shown && (
                   <div className="text-xs text-muted-foreground pl-6 -mt-1">
-                    {heatmapMode === "safety" && heatmapData
-                      ? `${heatmapLayer.total} событий за ${heatmapTimeWindow} ч${heatmapAt !== null ? ` до ${new Date(heatmapAt).toLocaleString("ru-RU", { timeZone: "Asia/Yekaterinburg", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`
-                      : heatmapLayer.occupancyCaption}
+                    {describeHeatmap(shown, heatmapLayer, heatmapTimeWindow, heatmapLoading, heatmapError)}
                   </div>
                 )}
                 {!stopConditionsSlot && stopConditionsBlock}
