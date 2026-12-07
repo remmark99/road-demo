@@ -1,3 +1,5 @@
+import type { TemperatureHours } from "./temperature-period"
+
 /**
  * Одно уличное показание Сокола: температура (индикатор 4) и относительная
  * влажность (индикатор 6) приходят из одного ответа метеомониторинга города.
@@ -55,14 +57,31 @@ export function parseArchiveInstant(raw: unknown): number | null {
     return ms
 }
 
-export function sokolArchiveUrl(at: number): URL {
+export function sokolArchiveUrl(at: number, hours?: TemperatureHours): URL {
     const utc = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ')
     const url = new URL(`https://api-meteor.admsurgut.ru/api/v2/points/${SOKOL_POINT}`)
     url.search = new URLSearchParams({
-        start_date: utc(at - ARCHIVE_WINDOW_MS), end_date: utc(at), period_step: '10m',
-        count_per_page: '30', // A four-hour window contains at most 25 ten-minute samples.
+        start_date: utc(at - (hours ? hours * 3600_000 : ARCHIVE_WINDOW_MS)), end_date: utc(at),
+        period_step: hours ? '1h' : '10m', count_per_page: hours ? String(hours + 1) : '30',
     }).toString()
     return url
+}
+
+export function sokolTemperatureSamples(payload: unknown, start: number, end: number) {
+    if (!payload || typeof payload !== 'object' || !('data' in payload) || !Array.isArray(payload.data)) {
+        throw new Error('Invalid archive')
+    }
+    const samples = new Map<number, number>()
+    for (const row of payload.data) {
+        const time = parseArchiveInstant(row?.time)
+        if (time === null || time < start || time > end || !Array.isArray(row.value)) continue
+        for (const entry of row.value) {
+            if (entry?.pointId !== SOKOL_POINT || entry.indicatorId !== TEMPERATURE_INDICATOR) continue
+            const value = numericValue(entry.value)
+            if (value !== null) { samples.set(time, value); break }
+        }
+    }
+    return Array.from(samples.entries()).sort(([a], [b]) => a - b)
 }
 
 export function parseSokolArchive(payload: unknown, at: number): OutdoorTemperature | null {

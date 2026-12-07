@@ -92,6 +92,25 @@ test('API filters every query by the selected stops, stops at now, and flags cap
  assert.ok(Date.parse(live.body.range.to)<=Date.parse(live.body.generatedAt))
  for(const c of calls.filter(c=>['stop_sensor_history','controller_alerts','stop_sensor_states'].includes(c.table))) assert.deepEqual(c.in.bus_stop_id,[7,9])
 })
+test('chart reads only the requested stop inside the exact period ending at the map moment', async () => {
+ const calls=[]
+ const {GET}=loadRoute(fakeQuery(calls,c=>c.table==='stop_sensor_history'?[{
+   bus_stop_id:17, element:13, category:'temperature', value:0, recorded_at:c.from,
+ }]:[]))
+ const at='2020-09-01T11:17:00Z'
+ const query=s=>GET({nextUrl:new URL(`http://local/?${s}`)})
+ for (const s of [`hours=336&at=${at}`,`hours=336&at=${at}&busStopIds=7,17`,`hours=337&at=${at}&busStopIds=17`,`hours=24&busStopIds=17`]) {
+   assert.equal((await query(s)).status,400)
+ }
+ assert.equal(calls.length,0)
+ const res=await query(`hours=336&at=${at}&busStopIds=17`)
+ assert.equal(res.status,200)
+ assert.ok(calls.length>1 && calls.length<=49)
+ assert.ok(calls.every(c=>c.table==='stop_sensor_history' && c.in.bus_stop_id.join()==='17'))
+ assert.equal(Date.parse(calls[0].to),Date.parse(at))
+ assert.equal(Date.parse(calls.at(-1).from),Date.parse(at)-336*3600000)
+ assert.equal(res.body.series[0].average,0)
+})
 test('Excel has a neutral header and neutral table style',()=>{
  const {createXlsx}=load('lib/exports/xlsx.ts'),{unzipSync,strFromU8}=require('fflate')
  const files=unzipSync(createXlsx([{name:'Сводка',rows:[['Остановка'],['Никольский']]}]))
