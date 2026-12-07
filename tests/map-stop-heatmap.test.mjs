@@ -17,6 +17,9 @@ const alerts = async (start = from, end = to, types = ['smoking', 'bin_full']) =
 const occupancy = async (start = from, end = to) =>
     (await db.query(`SELECT * FROM public.map_stop_occupancy_heatmap(p_from => $1, p_to => $2) ORDER BY bus_stop_id`, [start, end])).rows
 
+const occupancyV2 = async (start = from, end = to) =>
+    (await db.query(`SELECT * FROM public.map_stop_occupancy_heatmap_v2($1,$2) ORDER BY bus_stop_id`, [start, end])).rows
+
 // Model auth.uid() and the caller-visible profile used by map_inventory_read.
 const profileFixture = `
     CREATE SCHEMA auth;
@@ -53,10 +56,13 @@ before(async () => {
     const migration = readFileSync(new URL('../sql/map_stop_heatmap.sql', import.meta.url), 'utf8')
     await db.exec(migration)
     await db.exec(migration) // safe to reapply on existing installations
+    const v2 = readFileSync(new URL('../sql/map_stop_occupancy_heatmap_v2.sql', import.meta.url), 'utf8')
+    await db.exec(v2)
+    await db.exec(v2)
 })
 after(() => db.close())
 
-for (const [name, query] of Object.entries({ alerts, occupancy })) {
+for (const [name, query] of Object.entries({ alerts, occupancy, occupancyV2 })) {
     test(`${name} interval is positive, finite and at most 336 hours`, async () => {
         await query(from, '2025-01-15T00:00:00Z')
         for (const [start, end] of [[from, '2025-01-15T00:00:00.000001Z'], [to, from], [from, from], [null, to], [from, null], [from, 'infinity']]) {
@@ -75,7 +81,7 @@ test('stops entitlement gates both invoker RPCs and direct epoch reads', async (
         WHERE location_id = 'auth-test'`)).rows
     try {
         assert.deepEqual(await epochs(), [])
-        for (const query of [alerts, occupancy]) {
+        for (const query of [alerts, occupancy, occupancyV2]) {
             await db.exec('SAVEPOINT denied')
             await assert.rejects(query(), { code: '42501' })
             await db.exec('ROLLBACK TO denied')
@@ -87,6 +93,7 @@ test('stops entitlement gates both invoker RPCs and direct epoch reads', async (
         ]) {
             await db.exec(context)
             assert.deepEqual(await epochs(), [{ bus_stop_id: 10 }])
+            assert.equal((await occupancyV2())[0].sample_count, 1)
             assert.equal((await alerts())[0].alert_count, 3)
             assert.deepEqual(await occupancy(), [{ bus_stop_id: 10, average_people: 0, peak_people: 0, sample_count: 1 }])
         }
@@ -103,6 +110,8 @@ test('occupancy never guesses a stop from a legacy location prefix', async () =>
         CREATE POLICY visible_windows ON busyness_windows TO authenticated USING (location_id <> '5');
         SET LOCAL ROLE anon; SAVEPOINT denied;`)
     try {
+        await assert.rejects(occupancyV2(), /permission denied for function map_stop_occupancy_heatmap_v2/)
+        await db.exec('ROLLBACK TO denied')
         await assert.rejects(occupancy(), /permission denied for function map_stop_occupancy_heatmap/)
         await db.exec('ROLLBACK TO denied; SET LOCAL ROLE authenticated;')
         assert.deepEqual(await occupancy(), [])
@@ -143,6 +152,7 @@ test('exact site/primary/epoch resolves replay; invalid explicit sources cannot 
             WHERE source_camera_index IS NOT NULL AND source_bus_stop_id IS NOT NULL ORDER BY 1`)).rows,
             [{source_bus_stop_id: 88}, {source_bus_stop_id: 88}, {source_bus_stop_id: 676}])
         await db.exec('SET LOCAL ROLE service_role')
+        assert.deepEqual(await occupancyV2(), [])
         assert.deepEqual(await occupancy(), []) // source-table RLS still governs the join
     } finally { await db.exec('ROLLBACK') }
 })
@@ -162,6 +172,24 @@ test('#84 counts each attributed window once regardless of average or raw frame 
         assert.deepEqual(await result(), [{ bus_stop_id: 42, average_people: 5.5, peak_people: 18, sample_count: 2 }])
         await db.exec(`INSERT INTO busyness_windows VALUES ('before-migration','2020-02-01',-5,20,NULL,'2020-02-02')`)
         assert.deepEqual(await result(), [{ bus_stop_id: 42, average_people: 2, peak_people: 20, sample_count: 3 }])
+    } finally { await db.exec('ROLLBACK') }
+})
+
+test('v2 adds observed bounds to v1 groups without including unattributed windows', async () => {
+    await db.exec(`BEGIN;
+        INSERT INTO heatmap_private.primary_camera_epochs VALUES ('site',1,10,'${from}','2025-01-03');
+        INSERT INTO busyness_windows(location_id,window_start,window_end,person_count_avg,source_camera_index) VALUES
+            ('site','2025-01-01 01:05Z','2025-01-01 01:07Z',0,1),
+            ('site','${from}','2025-01-02 06:00Z',99,2),
+            ('site','${to}','2025-01-02 08:00Z',99,1);
+        INSERT INTO busyness_windows(location_id,window_start,window_end,person_count_avg) VALUES
+            ('site','2025-01-01 23:59Z','2025-01-02 00:02Z',8);
+        SET LOCAL ROLE authenticated;`)
+    try {
+        const rows = await occupancyV2()
+        assert.deepEqual(rows.map(({first_observed_at,last_observed_at,...metrics}) => metrics), await occupancy())
+        assert.deepEqual(rows.map(row => [row.first_observed_at.toISOString(), row.last_observed_at.toISOString()]),
+            [['2025-01-01T01:05:00.000Z','2025-01-02T00:02:00.000Z']])
     } finally { await db.exec('ROLLBACK') }
 })
 

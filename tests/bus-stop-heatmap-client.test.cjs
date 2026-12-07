@@ -16,7 +16,7 @@ function client(data, error = null) {
     rpc(name, args) {
       const call = { name, args }
       calls.push(call)
-      return Object.assign(Promise.resolve({ data, error }), {
+      return Object.assign(Promise.resolve(typeof data === 'function' ? data(name) : { data, error }), {
         abortSignal(signal) { call.signal = signal; return this },
       })
     },
@@ -45,15 +45,15 @@ test('alert RPC preserves filters and historical bounds; totals use compact stop
 
 test('occupancy RPC uses historical bounds and totals stop averages, not samples', async () => {
   const api = client([
-    { bus_stop_id: 12, average_people: 2.5, peak_people: 6, sample_count: 1400 },
+    { bus_stop_id: 12, average_people: 2.5, peak_people: 6, sample_count: 1400, first_observed_at: '2026-06-01T03:00Z', last_observed_at: '2026-06-01T04:00Z' },
     { bus_stop_id: 14, average_people: 4, peak_people: 7, sample_count: 10 },
   ])
   const { signal } = new AbortController()
   assert.deepEqual(await api.fetchBusStopOccupancyHeatmapData(2, at, signal), {
-    entries: [{ busStopId: 12, averagePeople: 2.5, peakPeople: 6, sampleCount: 1400 }, { busStopId: 14, averagePeople: 4, peakPeople: 7, sampleCount: 10 }],
+    entries: [{ busStopId: 12, averagePeople: 2.5, peakPeople: 6, sampleCount: 1400, firstObservedAt: '2026-06-01T03:00Z', lastObservedAt: '2026-06-01T04:00Z' }, { busStopId: 14, averagePeople: 4, peakPeople: 7, sampleCount: 10, firstObservedAt: null, lastObservedAt: null }],
     totalPeople: 6.5, maxAveragePeople: 4,
   })
-  assert.deepEqual(api.calls, [{ name: 'map_stop_occupancy_heatmap', args: bounds, signal }])
+  assert.deepEqual(api.calls, [{ name: 'map_stop_occupancy_heatmap_v2', args: bounds, signal }])
 })
 
 test('successful empty windows have zero totals without a fallback lookup', async () => {
@@ -61,9 +61,25 @@ test('successful empty windows have zero totals without a fallback lookup', asyn
   assert.deepEqual(await api.fetchBusStopHeatmapData(2, [], at), { entries: [], totalAlerts: 0, maxAlertCount: 0 })
   assert.deepEqual(await api.fetchBusStopOccupancyHeatmapData(2, at), { entries: [], totalPeople: 0, maxAveragePeople: 0 })
   assert.deepEqual(api.calls, [
-    { name: 'map_stop_alert_heatmap', args: { ...bounds, p_types: defaults } },
-    { name: 'map_stop_occupancy_heatmap', args: bounds },
+    // Explicitly deselecting every event type must not query the default set.
+    { name: 'map_stop_occupancy_heatmap_v2', args: bounds },
   ])
+})
+
+test('only a missing v2 endpoint retries v1 with identical bounds and cancellation', async () => {
+  const v2 = 'map_stop_occupancy_heatmap_v2', v1 = 'map_stop_occupancy_heatmap'
+  const api = client(name => name === v2 ? { error: { code: 'PGRST202' } }
+    : { data: [{ bus_stop_id: 1, average_people: 0, peak_people: 0, sample_count: 1 }] })
+  const { signal } = new AbortController()
+  const { entries } = await api.fetchBusStopOccupancyHeatmapData(2, at, signal)
+  assert.deepEqual(api.calls, [v2,v1].map(name => ({ name, args: bounds, signal })))
+  assert.equal(entries[0].firstObservedAt, null)
+  assert.equal(entries[0].lastObservedAt, null)
+  for (const code of ['42501','22023','42883','57014','PGRST000']) {
+    const failed = client(null, { code })
+    await assert.rejects(failed.fetchBusStopOccupancyHeatmapData(2, at), { code })
+    assert.deepEqual(failed.calls, [{ name: v2, args: bounds }])
+  }
 })
 
 test('both heatmaps reject failed RPCs rather than returning empty data', async () => {
