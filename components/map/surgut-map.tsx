@@ -20,7 +20,7 @@ import { fetchRoadsGeoJSON, HIGHWAY_CONFIG, type RoadsGeoJSON } from "@/lib/api/
 import { fetchBusStopsGeoJSON, STOP_STATUS_REFRESH_MS, toSensorsOnlyStops, type BusStopProperties, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
 import { ACTIVITY_STATUS_LABELS, type StopActivityStatus } from "@/lib/api/stop-activity"
 import { fetchBusStopHeatmapData, fetchBusStopOccupancyHeatmapData } from "@/lib/api/bus-stop-heatmap"
-import { buildStopHeatmapLayer, describeHeatmap } from "@/lib/map-stop-heatmap-layer"
+import { buildStopHeatmapLayer } from "@/lib/map-stop-heatmap-layer"
 import { useStopHeatmap, type HeatmapRequest } from "@/lib/hooks/use-stop-heatmap"
 import { fetchParksGeoJSON } from "@/lib/api/parks"
 import { fetchSmartTransportStops, SMART_TRANSPORT_MATCH_RADIUS_M, type SmartTransportStopsGeoJSON } from "@/lib/api/smart-transport-stops"
@@ -2826,9 +2826,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                     </PopoverContent>
                   </Popover>
                 </div>
-                {shown && (
+                {shown && !heatmapLoading && !heatmapError && heatmapLayer.emptyCaption && (
                   <div className="text-xs text-muted-foreground pl-6 -mt-1">
-                    {describeHeatmap(shown, heatmapLayer, heatmapTimeWindow, heatmapLoading, heatmapError)}
+                    {heatmapLayer.emptyCaption}
                   </div>
                 )}
                 {!stopConditionsSlot && stopConditionsBlock}
