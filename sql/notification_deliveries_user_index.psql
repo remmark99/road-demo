@@ -1,0 +1,20 @@
+-- 1-153. Run once per approved database in a dedicated psql -X -f session.
+-- No BEGIN / --single-transaction. See docs/1-153-delivery-index.md first.
+\set ON_ERROR_STOP on
+SET lock_timeout = '2s';
+SET statement_timeout = '10min';
+-- If an equivalent full, usable index starts with the uuid column, do nothing.
+-- No IF NOT EXISTS: a colliding name (including INVALID after a failed build)
+-- must raise an error, not silently mark the migration as successful.
+SELECT 'CREATE INDEX CONCURRENTLY notification_deliveries_user_id_idx ON public.notification_deliveries USING btree (user_id)'
+WHERE NOT EXISTS (
+    SELECT FROM pg_index i
+    JOIN pg_class idx ON idx.oid = i.indexrelid
+    JOIN pg_am am ON am.oid = idx.relam
+    JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+    JOIN pg_opclass opc ON opc.oid = i.indclass[0]
+    WHERE i.indrelid = 'public.notification_deliveries'::regclass
+      AND a.attname = 'user_id' AND am.amname = 'btree'
+      AND opc.opcdefault AND opc.opcintype = 'uuid'::regtype
+      AND i.indisvalid AND i.indisready AND i.indislive AND i.indpred IS NULL
+) \gexec

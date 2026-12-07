@@ -5,7 +5,7 @@
 ## Уведомления Email и MAX
 
 1. Задеплойте приложение с переменными из `.env.example`. Используйте новый токен MAX; токен, попавший в чат или лог, предварительно отзовите.
-2. Примените `sql/notifications_schema.sql` к Supabase после деплоя API-маршрутов. Эта миграция создаёт таблицы и функции, но ещё не включает рассылку.
+2. Примените `sql/notifications_schema.sql` к Supabase после деплоя API-маршрутов. Эта миграция создаёт таблицы и функции, но ещё не включает рассылку. После создания схемы отдельно установите индекс `notification_deliveries(user_id)` [по инструкции](docs/1-153-delivery-index.md); он не включает рассылку.
 3. В Supabase Vault создайте секреты:
    - `notification_dispatch_url`: `https://<домен>/api/internal/notifications/dispatch`;
    - `notification_dispatch_secret`: значение `NOTIFICATION_DISPATCH_SECRET`.
