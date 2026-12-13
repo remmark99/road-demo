@@ -17,6 +17,10 @@ export function StopScopeNotice({stopId}: {stopId?:number}) {
         return ()=>abort.abort()
     },[url])
     const state = answer?.url===url ? answer.status : null
+    return <StopScopeMessage state={state} />
+}
+
+export function StopScopeMessage({state}: {state:Status | null}) {
     if (!state || state.state==='legacy') return null
     if (state.state==='mismatch') return <p role="status">В базе действует другая лицензия остановок.</p>
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
