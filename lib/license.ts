@@ -2,7 +2,35 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 
+export interface StopScope {
+    licensed_stop_ids: number[]
+    max_cameras_per_stop: 4
+    max_controllers_per_stop: 1
+    legacy_camera_bindings: {stop_id: number; camera_id: number}[]
+}
+
+export function parseStopScope(payload: Pick<LicensePayload, 'modules' | 'stop_scope'>): StopScope | null {
+    if (payload.stop_scope === undefined) return null // pre-scope credential
+    const scope = payload.stop_scope
+    const id = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 2147483647
+    if (!scope || !payload.modules.includes('stops') || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
+        !Array.isArray(scope.licensed_stop_ids) || !scope.licensed_stop_ids.every(id) || !Array.isArray(scope.legacy_camera_bindings)) {
+        throw new Error('Unsupported signed stop_scope')
+    }
+    const stops = new Set(scope.licensed_stop_ids)
+    const cameras = new Set<number>()
+    if (stops.size !== scope.licensed_stop_ids.length) throw new Error('Duplicate licensed stop')
+    for (const binding of scope.legacy_camera_bindings) {
+        if (!binding || !id(binding.stop_id) || !id(binding.camera_id) || stops.has(binding.stop_id) || cameras.has(binding.camera_id)) {
+            throw new Error('Invalid legacy camera binding')
+        }
+        cameras.add(binding.camera_id)
+    }
+    return scope
+}
+
 export interface LicensePayload {
+    stop_scope?: StopScope
     license_id: string
     customer: string
     hardware_id: string | null
@@ -127,6 +155,7 @@ export function validateLicense(filePath?: string): LicensePayload {
         throw new Error(`License expired on ${payload.expires_at}`)
     }
 
+    parseStopScope(payload) // only after signature and expiry verification
     return payload
 }
 
