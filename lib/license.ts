@@ -6,26 +6,20 @@ export interface StopScope {
     licensed_stop_ids: number[]
     max_cameras_per_stop: 4
     max_controllers_per_stop: 1
-    legacy_camera_bindings: {stop_id: number; camera_id: number}[]
+    legacy_camera_bindings?: []
 }
 
 export function parseStopScope(payload: Pick<LicensePayload, 'modules' | 'stop_scope'>): StopScope | null {
     if (payload.stop_scope === undefined) return null // pre-scope credential
     const scope = payload.stop_scope
     const id = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 2147483647
-    if (!scope || Object.keys(scope).length !== 4 || !Array.isArray(payload.modules) || !payload.modules.includes('stops') || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
-        !Array.isArray(scope.licensed_stop_ids) || !scope.licensed_stop_ids.every(id) || !Array.isArray(scope.legacy_camera_bindings)) {
+    if (!scope || Object.keys(scope).some(k => !['licensed_stop_ids','max_cameras_per_stop','max_controllers_per_stop','legacy_camera_bindings'].includes(k)) || !Array.isArray(payload.modules) || !payload.modules.includes('stops') || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
+        !Array.isArray(scope.licensed_stop_ids) || !scope.licensed_stop_ids.every(id) ||
+        ('legacy_camera_bindings' in scope && (!Array.isArray(scope.legacy_camera_bindings) || scope.legacy_camera_bindings.length !== 0))) {
         throw new Error('Unsupported signed stop_scope')
     }
     const stops = new Set(scope.licensed_stop_ids)
-    const cameras = new Set<number>()
     if (stops.size !== scope.licensed_stop_ids.length) throw new Error('Duplicate licensed stop')
-    for (const binding of scope.legacy_camera_bindings) {
-        if (!binding || Object.keys(binding).length !== 2 || !id(binding.stop_id) || !id(binding.camera_id) || stops.has(binding.stop_id) || cameras.has(binding.camera_id)) {
-            throw new Error('Invalid legacy camera binding')
-        }
-        cameras.add(binding.camera_id)
-    }
     return scope
 }
 
