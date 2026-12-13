@@ -18,13 +18,16 @@ export async function GET(request: Request) {
         if (stop !== null && (!/^[1-9]\d*$/.test(stop) || !Number.isSafeInteger(Number(stop)))) return reply({error:'Неверный ID остановки'},400)
         const payload = validateLicense()
         const scope = payload.stop_scope
-        if (!scope) return reply({state:'legacy'})
+        // Even an older credential can coexist with a previously installed DB policy.
         const digest = createHash('sha256').update(canonicalJson(payload)).digest('hex')
         let enforced = false
+        let installed = false
         try {
             const result = await createNotificationAdminClient().rpc('stop_scope_digest')
+            installed = !result.error && typeof result.data === 'string'
             enforced = !result.error && result.data === digest
         } catch { /* No inventory connection: don't claim the policy is installed. */ }
+        if (!scope) return reply({state:installed ? 'mismatch' : 'legacy'})
         if (stop === null) return reply({state:'scoped',enforced,scope})
         return reply({state:'scoped',enforced,outside:!scope.licensed_stop_ids.includes(Number(stop)),
             legacyCount:scope.legacy_camera_bindings.filter(b=>b.stop_id===Number(stop)).length})

@@ -3,7 +3,7 @@
 import {useEffect, useState} from 'react'
 import type {StopScope} from '@/lib/license'
 
-type Status = {state:'legacy'|'unavailable'} | {state:'scoped'; enforced:boolean; outside?:boolean; legacyCount?:number; scope?:StopScope}
+type Status = {state:'legacy'|'unavailable'|'mismatch'} | {state:'scoped'; enforced:boolean; outside?:boolean; legacyCount?:number; scope?:StopScope}
 export function StopScopeNotice({stopId}: {stopId?:number}) {
     const [answer,setAnswer] = useState<{url:string;status:Status} | null>(null)
     const url = '/api/license/stop-scope' + (stopId === undefined ? '' : `?stop=${stopId}`)
@@ -18,6 +18,7 @@ export function StopScopeNotice({stopId}: {stopId?:number}) {
     },[url])
     const state = answer?.url===url ? answer.status : null
     if (!state || state.state==='legacy') return null
+    if (state.state==='mismatch') return <p role="status">В базе действует другая лицензия остановок.</p>
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
     const scope=state.scope
     return <div className="text-sm" role="status">

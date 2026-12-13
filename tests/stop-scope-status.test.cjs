@@ -15,4 +15,5 @@ test('GET only: stop warning, admin-only inventory, installed policy mismatch an
  const one=await (await get('?stop=20')).json(); assert.equal(one.outside,true);assert.equal(one.enforced,true);assert.equal(one.legacyCount,1);assert.equal(one.scope,undefined)
  role='admin';digest=null;const summary=await (await get('')).json();assert.equal(summary.enforced,false);assert.deepEqual(summary.scope,scope)
  license={modules:['stops']};assert.equal((await (await get('')).json()).state,'legacy')
+ digest='b'.repeat(64);assert.equal((await (await get('')).json()).state,'mismatch')
 })
