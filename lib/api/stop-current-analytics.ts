@@ -280,17 +280,10 @@ export function fetchStopCameras(): Promise<StopCameraRow[]> {
     return sessionRequest('analytics-cameras', 30_000, loadStopCameras)
 }
 async function loadStopCameras(): Promise<StopCameraRow[]> {
-    const supabase = createClient()
-    const { data, error } = await supabase
-        .from("cameras")
-        .select("id,name,camera_index,module,bus_stop_id,status,lat,lng,updated_at")
-        .limit(10000)
-
-    if (error) {
-        throw new Error(error.message)
-    }
-
-    return (data ?? []) as StopCameraRow[]
+    // Keep identity for historical joins, but never request stream URLs here.
+    const response = await fetch('/api/camera-inventory?view=analytics', {cache:'no-store'})
+    if (!response.ok) throw new Error('Camera inventory unavailable')
+    return response.json()
 }
 
 export function fetchStopCurrentAnalyticsData(range: RangeBounds): Promise<StopCurrentAnalyticsData> {

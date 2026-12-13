@@ -16,6 +16,7 @@ export interface CameraRow {
     fov_distance: number
     rtsp_url: string | null
     hls_url: string | null
+    excluded?: boolean
     module?: string
     bus_stop_id?: number | null
 }
@@ -34,6 +35,7 @@ function mapCameraRow(row: CameraRow): Camera {
         fovDistance: row.fov_distance,
         rtspUrl: row.rtsp_url,
         hlsUrl: row.hls_url,
+        excluded: row.excluded,
         module: row.module,
         busStopId: row.bus_stop_id,
     }
@@ -59,6 +61,7 @@ async function fetchMonitoredCameraStatus() {
 /** cameras.status остаётся только для камер, которые монитор не ведёт. */
 function withMonitoredStatus(rows: CameraRow[], statuses: Map<number, EquipmentStatusRow['status']>): CameraRow[] {
     return rows.map(row => {
+        if (row.excluded) return row
         const online = monitoredCameraOnline(statuses, row.camera_index)
         return online === null ? row : { ...row, status: online ? 'online' : 'offline' }
     })
@@ -73,25 +76,10 @@ export async function fetchCameraRows(allowedModules?: string[]): Promise<Camera
         return []
     }
 
-    let query = supabase.from('cameras').select('*').order('camera_index')
-
-    if (allowedModules && allowedModules.length > 0) {
-        query = query.in('module', allowedModules)
-    }
-
-    const { data, error } = await query
-
-    if (error) {
-        if (error.code === '42703' || error.message?.includes('module')) {
-            console.warn("Колонка 'module' не найдена. Делаю fallback на все камеры.");
-            const fallbackQuery = await supabase.from('cameras').select('*').order('camera_index')
-            if (!fallbackQuery.error) return fallbackQuery.data as CameraRow[]
-        }
-        console.error('Error fetching camera rows:', error)
-        return []
-    }
-
-    return data as CameraRow[]
+    const response = await fetch('/api/camera-inventory', {cache:'no-store'})
+    if (!response.ok) return []
+    const rows: CameraRow[] = await response.json()
+    return allowedModules ? rows.filter(row => row.module && allowedModules.includes(row.module)) : rows
 }
 
 /**

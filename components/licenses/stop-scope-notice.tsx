@@ -3,8 +3,8 @@
 import {useEffect, useState} from 'react'
 import type {StopScope} from '@/lib/license'
 
-type Status = {state:'legacy'|'unavailable'|'mismatch'} | {state:'scoped'; enforced:boolean; outside?:boolean; legacyCount?:number; scope?:StopScope}
-export function StopScopeNotice({stopId}: {stopId?:number}) {
+type Status = {state:'legacy'|'unavailable'|'mismatch'} | {state:'scoped'; enforced:boolean; outside?:boolean; scope?:StopScope}
+export function useStopScope({stopId}: {stopId?:number}) {
     const [answer,setAnswer] = useState<{url:string;status:Status} | null>(null)
     const url = '/api/license/stop-scope' + (stopId === undefined ? '' : `?stop=${stopId}`)
     useEffect(()=>{
@@ -17,7 +17,11 @@ export function StopScopeNotice({stopId}: {stopId?:number}) {
         return ()=>abort.abort()
     },[url])
     const state = answer?.url===url ? answer.status : null
-    return <StopScopeMessage state={state} />
+    return state
+}
+
+export function StopScopeNotice(props: {stopId?:number}) {
+    return <StopScopeMessage state={useStopScope(props)} />
 }
 
 export function StopScopeMessage({state}: {state:Status | null}) {
@@ -26,10 +30,9 @@ export function StopScopeMessage({state}: {state:Status | null}) {
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
     const scope=state.scope
     return <div className="text-sm" role="status">
-        {state.outside && <p>Остановка вне лицензии. Прежние привязки сохранены; новые не разрешены.</p>}
+        {state.outside && <p>Остановка вне лицензии. Доступны только инвентарные данные и история.</p>}
         {scope && <details><summary>Лицензия остановок: {scope.licensed_stop_ids.length} · до {scope.max_cameras_per_stop} камер и {scope.max_controllers_per_stop} контроллера на остановку</summary>
             <p>Лицензированные ID: {scope.licensed_stop_ids.join(', ') || 'нет'}</p>
-            <p>Прежние привязки вне лицензии ({scope.legacy_camera_bindings.length}), остановка → камера: {scope.legacy_camera_bindings.map(b=>`${b.stop_id} → ${b.camera_id}`).join('; ') || 'нет'}</p>
         </details>}
         {!state.enforced && <p>Применение этой лицензии в базе не подтверждено.</p>}
     </div>

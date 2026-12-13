@@ -353,7 +353,7 @@ export function BusStopsStats({
     useEffect(() => {
         if (modulesLoading) return
         if (sensorsOnly) setCameras([])
-        else fetchCameras(modules).then(setCameras)
+        else fetchCameras(modules).then(rows => setCameras(rows.filter(row => !row.excluded)))
     }, [modules, sensorsOnly, modulesLoading])
 
     const stats = useMemo(() => {

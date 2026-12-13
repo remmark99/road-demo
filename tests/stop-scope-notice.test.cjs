@@ -7,6 +7,6 @@ test('outside warning and read-only admin list without equipment controls',()=>{
  assert.match(show({state:'scoped',outside:true,enforced:true}),/Остановка вне лицензии/)
  assert.doesNotMatch(show({state:'scoped',outside:false,enforced:true}),/вне лицензии/)
  assert.equal(show({state:'legacy'}),'')
- const html=show({state:'scoped',enforced:false,scope:{licensed_stop_ids:[10],max_cameras_per_stop:4,max_controllers_per_stop:1,legacy_camera_bindings:[{stop_id:20,camera_id:7}]}})
- assert.match(html,/20 → 7/);assert.match(html,/не подтверждено/);assert.doesNotMatch(html,/<(?:input|button|form)/)
+ const html=show({state:'scoped',enforced:false,scope:{licensed_stop_ids:[10],max_cameras_per_stop:4,max_controllers_per_stop:1}})
+ assert.match(html,/Лицензированные ID: 10/);assert.match(html,/не подтверждено/);assert.doesNotMatch(html,/<(?:input|button|form)/)
 })

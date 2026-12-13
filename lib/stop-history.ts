@@ -30,7 +30,7 @@ export function stopHistoryAt(history: StopHistory | null, at: number): StopHist
 }
 
 export function historicalCameras(cameras: Camera[], snapshot: StopHistorySnapshot | null): Camera[] {
-    if (!snapshot) return cameras
+    if (!snapshot) return cameras.some(camera => camera.excluded) ? cameras.filter(camera => !camera.excluded) : cameras
     return cameras.map(camera => {
         if (camera.module !== 'stops' && camera.busStopId == null) return camera
         const id = camera.cameraIndex

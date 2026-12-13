@@ -17,6 +17,7 @@ export async function GET(request: Request) {
         if (profile?.role !== 'admin' && (stop === null || !profile?.modules?.includes('stops'))) return reply({error:'Нет доступа'},403)
         if (stop !== null && (!/^[1-9]\d*$/.test(stop) || !Number.isSafeInteger(Number(stop)))) return reply({error:'Неверный ID остановки'},400)
         const payload = validateLicense()
+        if (!payload.modules.includes('stops')) return reply({state:'unavailable'},403)
         const scope = payload.stop_scope
         // Even an older credential can coexist with a previously installed DB policy.
         const digest = createHash('sha256').update(canonicalJson(payload)).digest('hex')
@@ -24,12 +25,12 @@ export async function GET(request: Request) {
         let installed = false
         try {
             const result = await createNotificationAdminClient().rpc('stop_scope_digest')
+            if (result.error) throw new Error('Policy unavailable')
             installed = !result.error && typeof result.data === 'string'
             enforced = !result.error && result.data === digest
-        } catch { /* No inventory connection: don't claim the policy is installed. */ }
+        } catch { return reply({state:'unavailable'},503) }
         if (!scope) return reply({state:installed ? 'mismatch' : 'legacy'})
         if (stop === null) return reply({state:'scoped',enforced,scope})
-        return reply({state:'scoped',enforced,outside:!scope.licensed_stop_ids.includes(Number(stop)),
-            legacyCount:scope.legacy_camera_bindings.filter(b=>b.stop_id===Number(stop)).length})
+        return reply({state:'scoped',enforced,outside:!scope.licensed_stop_ids.includes(Number(stop))})
     } catch { return reply({state:'unavailable'},503) }
 }

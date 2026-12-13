@@ -16,6 +16,7 @@ function route({ ttl = 123, error = null, authenticated = true } = {}) {
     }).outputText
     const module = { exports: {} }
     new Function('require', 'module', 'exports', code)((id) => {
+        if (id === '@/lib/live-stop-scope') return { liveStopIds: async () => null, filterLiveStops: stops => stops }
         if (id === 'next/server') return { NextResponse: { json: (body, options = {}) => ({ status: 200, body, ...options }) } }
         if (id === '@/lib/notifications/http') return { getAuthenticatedUser: async () => authenticated ? { id: 'test' } : null, jsonError: (message, status) => ({ status, message }) }
         if (id === '@/lib/notifications/admin') return { createNotificationAdminClient: () => admin }

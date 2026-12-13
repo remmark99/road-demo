@@ -45,6 +45,7 @@ const EditableCell = ({
         setValue(initialValue)
     }, [initialValue])
 
+    if (row.original.excluded) return <span>{initialValue ?? "—"}</span>
     const onBlur = async () => {
         if (value === initialValue) return
 
@@ -91,6 +92,7 @@ const SelectCell = ({
     onSuccess?: () => void
     options: { label: string; value: string }[]
 }) => {
+    if (row.original.excluded) return <span>Вне лицензии</span>
     const onValueChange = async (newValue: string) => {
         if (newValue === initialValue) return
 
@@ -211,6 +213,7 @@ export const getColumns = (onDataChanged?: () => void): ColumnDef<CameraRow>[] =
         id: "actions",
         cell: ({ row }) => {
             const camera = row.original
+            if (camera.excluded) return <span>Только учёт · остановка {camera.bus_stop_id ?? "—"}</span>
 
             return (
                 <DropdownMenu>
