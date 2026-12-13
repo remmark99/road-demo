@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { type OutdoorTemperature } from "@/lib/sokol-temperature"
 import { PavilionTemperatureDelta, PavilionHumidityDelta } from "./sokol-temperature"
+import { StopScopeNotice } from "@/components/licenses/stop-scope-notice"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { StopTemperatureChart } from "./stop-temperature-chart"
 import { CameraDetails } from "./video-modal"
@@ -221,6 +222,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                             </Badge>
                         )}
                     </DialogDescription>
+                    <StopScopeNotice stopId={busStop.id} />
                 </DialogHeader>
 
                 <Tabs key={`${busStop.id}-${busStop.initialTab ?? "cameras"}`} defaultValue={sensorsOnlyView ? "sensors" : busStop.initialTab ?? "cameras"}>

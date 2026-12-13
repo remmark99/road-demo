@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState, useCallback, useMemo } from "react"
+import { StopScopeNotice } from "@/components/licenses/stop-scope-notice"
 import { DataTable } from "@/components/cameras/data-table"
 import { getColumns } from "@/components/cameras/columns"
 import { fetchCameraRows, CameraRow } from "@/lib/api/cameras"
@@ -44,6 +45,7 @@ export function CamerasTab() {
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
+                    <StopScopeNotice />
                     {loading ? (
                         <div className="flex items-center justify-center py-10">
                             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
