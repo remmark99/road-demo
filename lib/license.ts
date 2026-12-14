@@ -2,51 +2,32 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 
-export interface QuotaScope {
-    mode: 'quota'
-    max_active_stops: number
-    max_cameras_per_stop: 4
-    max_controllers_per_stop: 1
-}
-export type StopScope = FixedStopScope | QuotaScope
-export interface FixedStopScope {
-    licensed_stop_ids: number[]
-    max_cameras_per_stop: 4
-    max_controllers_per_stop: 1
-    legacy_camera_bindings?: []
-}
+const signedFields = new Set(['license_id', 'customer', 'hardware_id', 'issued_at', 'expires_at',
+    'modules', 'key_id', 'contract_no', 'max_active_stops'])
 
-export function parseStopScope(payload: Pick<LicensePayload, 'modules' | 'stop_scope'>): StopScope | null {
-    if (payload.stop_scope === undefined) return null // pre-scope credential
-    const scope = payload.stop_scope
-    const id = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 2147483647
-    if (scope && 'mode' in scope) {
-        if (scope.mode !== 'quota' || !Array.isArray(payload.modules) || !payload.modules.includes('stops') ||
-            !id(scope.max_active_stops) || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
-            Object.keys(scope).some(k => !['mode','max_active_stops','max_cameras_per_stop','max_controllers_per_stop'].includes(k))) {
-            throw new Error('Unsupported signed stop quota')
-        }
-        return scope
+/** Membership and equipment limits are never signed fields. */
+export function stopCapacity(payload: Pick<LicensePayload, 'modules' | 'max_active_stops'>): number | undefined {
+    if (!payload || Object.keys(payload).some(key => !signedFields.has(key)) || !Array.isArray(payload.modules) ||
+        !payload.modules.every(m => typeof m === 'string' && m.length > 0) || new Set(payload.modules).size !== payload.modules.length) {
+        throw new Error('Invalid signed license fields')
     }
-    if (!scope || Object.keys(scope).some(k => !['licensed_stop_ids','max_cameras_per_stop','max_controllers_per_stop','legacy_camera_bindings'].includes(k)) || !Array.isArray(payload.modules) || !payload.modules.includes('stops') || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
-        !Array.isArray(scope.licensed_stop_ids) || !scope.licensed_stop_ids.every(id) ||
-        ('legacy_camera_bindings' in scope && (!Array.isArray(scope.legacy_camera_bindings) || scope.legacy_camera_bindings.length !== 0))) {
-        throw new Error('Unsupported signed stop_scope')
+    if (!payload.modules.includes('stops')) {
+        if ('max_active_stops' in payload) throw new Error('Unexpected stop capacity')
+        return undefined
     }
-    const stops = new Set(scope.licensed_stop_ids)
-    if (stops.size !== scope.licensed_stop_ids.length) throw new Error('Duplicate licensed stop')
-    return scope
+    const limit = payload.max_active_stops
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 2147483647) throw new Error('Invalid signed stop capacity')
+    return limit
 }
 
 export interface LicensePayload {
-    stop_scope?: StopScope
+    max_active_stops?: number
     license_id: string
     customer: string
     hardware_id: string | null
     issued_at: string
     expires_at: string
     modules: string[]
-    max_cameras: number
     /** Каким ключом подписано удостоверение. Отсутствует в лицензиях, выпущенных
      *  до его появления. */
     key_id?: string
@@ -144,8 +125,8 @@ export function validateLicense(filePath?: string): LicensePayload {
     const payload = data.payload as LicensePayload
     const signatureHex = data.signature as string
 
-    if (!payload || !signatureHex) {
-        throw new Error('Invalid license file format: missing payload or signature')
+    if (!payload || typeof signatureHex !== 'string' || !/^[a-f0-9]{128}$/i.test(signatureHex)) {
+        throw new Error('Invalid license file format: missing payload or invalid signature')
     }
 
     const payloadBuffer = Buffer.from(canonicalJson(payload), 'utf-8')
@@ -158,13 +139,23 @@ export function validateLicense(filePath?: string): LicensePayload {
         throw new Error('License signature verification failed!')
     }
 
+    if (typeof payload.license_id !== 'string' || !payload.license_id.trim() ||
+        typeof payload.customer !== 'string' || !payload.customer.trim() ||
+        !(payload.hardware_id === null || typeof payload.hardware_id === 'string') ||
+        typeof payload.issued_at !== 'string' || !Number.isFinite(Date.parse(payload.issued_at)) ||
+        typeof payload.expires_at !== 'string' ||
+        ('key_id' in payload && typeof payload.key_id !== 'string') ||
+        ('contract_no' in payload && payload.contract_no !== null && typeof payload.contract_no !== 'string')) {
+        throw new Error('Invalid signed license metadata')
+    }
+
     // Expiry check
     const expDate = new Date(payload.expires_at)
     if (isNaN(expDate.getTime()) || new Date() > expDate) {
         throw new Error(`License expired on ${payload.expires_at}`)
     }
 
-    parseStopScope(payload) // only after signature and expiry verification
+    stopCapacity(payload) // only after signature and expiry verification
     return payload
 }
 
@@ -185,7 +176,6 @@ export function getActiveLicense(): LicensePayload | null {
                 'busyness',
                 'stage2_verification',
             ],
-            max_cameras: 999,
         }
     }
 

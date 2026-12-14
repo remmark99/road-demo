@@ -4,7 +4,6 @@ const assert = require('node:assert/strict')
 const {readFileSync,mkdtempSync,rmSync} = require('node:fs')
 const path = require('node:path')
 const {tmpdir} = require('node:os')
-const scope = {licensed_stop_ids:[10,1000], max_cameras_per_stop:4, max_controllers_per_stop:1}
 test('inventory preflight, real Postgres direct writes, and concurrent final slot', {skip:!process.env.STOP_SCOPE_PG_TEST && 'set STOP_SCOPE_PG_TEST=1 with embedded-postgres installed'}, async () => {
  const {default: EmbeddedPostgres} = require('embedded-postgres')
  const dir=mkdtempSync(path.join(tmpdir(),'scope-pg-'))
@@ -22,21 +21,20 @@ test('inventory preflight, real Postgres direct writes, and concurrent final slo
    create table equipment_outages(id int primary key,bus_stop_id int); grant select on equipment_outages to authenticated; insert into equipment_outages values (1,20); create table stop_controller_credentials(bus_stop_id int primary key); insert into stop_controller_credentials values(20); insert into bus_stops values (10,true,null),(20,true,'192.0.2.2'); insert into bus_stops(id) values(1000); insert into cameras values(7,11,20,'stops','legacy');`)
   const sql=readFileSync(path.join(__dirname,'../sql/signed_stop_scope.sql'),'utf8')
   await a.query(sql)
-  const activate=(s)=>a.query('select stop_license.activate($1,$2,$3)',[s,'2099-01-01','a'.repeat(64)])
-  await assert.rejects(activate({...scope,legacy_camera_bindings:[{stop_id:20,camera_id:7}]}),/policy/i)
-  await assert.rejects(activate({...scope,licensed_stop_ids:[10,999]}),/inventory/i)
-  await assert.rejects(activate({...scope,licensed_stop_ids:[10,10]}),/inventory/i)
-  await activate({...scope,licensed_stop_ids:[]})
-  await activate({...scope,licensed_stop_ids:[10]})
-  await activate({...scope,legacy_camera_bindings:[]})
-  await activate(scope)
+  const activate=(ids,capacity=2)=>a.query('select stop_license.install_quota($1,$2,$3,$4,$5)',[capacity,'2099-01-01','a'.repeat(64),'test',ids])
+  assert.equal((await a.query('select public.stop_live_allowed(10) ok')).rows[0].ok,false)
+  await assert.rejects(a.query("insert into cameras values (9,9,10,'stops')"),/outside|license/i)
+  for(const n of [null,0,-1,2147483648]) await assert.rejects(activate([],n))
+  await assert.rejects(activate([10,999]),/inventory/i)
+  await assert.rejects(activate([10,10]),/inventory/i)
+  await activate([10,1000]);await assert.rejects(activate([]),/existing/i)
   await a.query(sql) // migration rerun never removes enforcement
-  await a.query('set role authenticated'); await assert.rejects(a.query('select public.stop_scope_digest()'),/permission denied/)
+  await a.query('set role authenticated'); await assert.rejects(a.query('select public.stop_activation_snapshot()'),/permission denied/)
   assert.deepEqual((await a.query('select id from equipment_outages')).rows,[{id:1}]);await assert.rejects(a.query('select status from cameras'),/permission denied/);
   assert.deepEqual((await a.query('select * from stop_sensor_states')).rows,[{bus_stop_id:10}]);assert.deepEqual((await a.query('select equipment_id from equipment_state')).rows,[{equipment_id:1}]);
   assert.equal((await a.query('select id,name from cameras where id=7')).rowCount,1);await assert.rejects(a.query('select rtsp_url from cameras'),/permission denied/)
-  await a.query('reset role;set role service_role');assert.equal((await a.query('select public.stop_scope_digest() as hash')).rows[0].hash,'a'.repeat(64))
-  await assert.rejects(activate(scope),/permission denied/);await a.query('reset role')
+  await a.query('reset role;set role service_role');assert.equal((await a.query('select public.stop_activation_snapshot() as s')).rows[0].s.digest,'a'.repeat(64))
+  await assert.rejects(activate([]),/permission denied/);await a.query('reset role')
   await assert.rejects(a.query("update cameras set name='edit' where id=7"),/outside/i)
   await assert.rejects(a.query("update stop_controller_credentials set bus_stop_id=10 where bus_stop_id=20"),/outside/i)
   await assert.rejects(a.query('update cameras set id=70 where id=7'),/outside/i)
@@ -60,14 +58,14 @@ test('inventory preflight, real Postgres direct writes, and concurrent final slo
   // Run the quota scenario on a new (unscoped) installation with synthetic stock.
   await a.query("truncate stop_license.policy; insert into stop_license.policy(singleton) values(true); insert into bus_stops(id) select i from generate_series(2000,2110) i")
   const seed=Array.from({length:106},(_,i)=>2000+i), hash='b'.repeat(64)
-  const grant={mode:'quota',max_active_stops:106,max_cameras_per_stop:4,max_controllers_per_stop:1}
+  const grant=106
   const install=(ids)=>a.query('select stop_license.install_quota($1,$2,$3,$4,$5)',[grant,'2099-01-01',hash,'synthetic',ids])
   await assert.rejects(install([...seed,2106]),/limit/i);await install(seed.slice(0,-1))
   const snapshot=async(c)=>(await c.query('select public.stop_activation_snapshot() s')).rows[0].s
   const change=(c,v,old,next)=>c.query('select public.change_stop_activation($1,$2,$3,$4)',[hash,v,old,next])
   await a.query('set role authenticated');await assert.rejects(snapshot(a),/permission denied/);await assert.rejects(change(a,1,2000,2106),/permission denied/)
   await a.query('reset role; set role service_role');await b.query('set role service_role')
-  const before=await snapshot(a);assert.equal(before.active_stop_ids.length,105)
+  const before=await snapshot(a);assert.deepEqual(Object.keys(before).sort(),['active_stop_ids','digest','draining','license_id','pending_stop_id','revision']);assert.equal(before.active_stop_ids.length,105)
   await a.query('begin');await change(a,before.revision,null,seed.at(-1));const lastSlot=assert.rejects(change(b,before.revision,null,2107),/stale/i)
   await a.query('commit');await lastSlot
   const start=await snapshot(a);assert.equal(start.license_id,'synthetic');assert.deepEqual(start.active_stop_ids,seed)

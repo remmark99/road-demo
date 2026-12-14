@@ -20,7 +20,7 @@ const ts = require('typescript')
 
 // lib/license.ts тянет node-модули (fs, path, crypto), поэтому в транспилированный
 // код надо передать не только exports, но и require.
-const { canonicalJson, PUBLIC_KEY_HEX } = (() => {
+function loadVerifier(testRequire = require) {
     const exports = {}
     const code = ts.transpileModule(
         readFileSync(new URL('../lib/license.ts', import.meta.url), 'utf8'),
@@ -34,9 +34,10 @@ const { canonicalJson, PUBLIC_KEY_HEX } = (() => {
             },
         }
     ).outputText
-    new Function('exports', 'require', code)(exports, require)
+    new Function('exports', 'require', code)(exports, testRequire)
     return exports
-})()
+}
+const { canonicalJson, PUBLIC_KEY_HEX } = loadVerifier()
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/license_canonical.json', import.meta.url), 'utf8'))
 
@@ -67,7 +68,7 @@ test('подмена поля ломает подпись', () => {
         Buffer.from(fx.test_public_key_hex, 'hex'),
     ])
     const key = crypto.createPublicKey({ key: der, format: 'der', type: 'spki' })
-    const tampered = { ...fx.payload, max_cameras: 999 }
+    const tampered = { ...fx.payload, max_active_stops: 999 }
     const valid = crypto.verify(
         null,
         Buffer.from(canonicalJson(tampered), 'utf-8'),
@@ -105,7 +106,7 @@ test('вложенные ключи сортируются рекурсивно'
 })
 
 test('дробные числа отклоняются', () => {
-    assert.throws(() => canonicalJson({ max_cameras: 30.5 }), /Дробные числа/)
+    assert.throws(() => canonicalJson({ max_active_stops: 30.5 }), /Дробные числа/)
 })
 
 test('неподдерживаемый тип отклоняется', () => {
@@ -143,4 +144,20 @@ test('пришпиленный ключ разбирается как ключ E
     assert.equal(raw.length, 32)
     const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw])
     assert.doesNotThrow(() => crypto.createPublicKey({ key: der, format: 'der', type: 'spki' }))
+})
+
+// Exercise the file verifier with in-memory files and an ephemeral public key.
+test('verification rejects signed malformed envelopes and hybrids before projection', () => {
+    const keys = crypto.generateKeyPairSync('ed25519')
+    let file
+    const api = loadVerifier(id => id === 'fs' ? {existsSync:()=>true,readFileSync:()=>JSON.stringify(file)} :
+        id === 'crypto' ? {...crypto, createPublicKey:()=>keys.publicKey} : require(id))
+    const payload = {...fx.payload,expires_at:'2099-01-01T00:00:00Z'}
+    const sign = p => ({payload:p,signature:crypto.sign(null,Buffer.from(canonicalJson(p)),keys.privateKey).toString('hex')})
+    file=sign(payload);assert.deepEqual(api.validateLicense('memory'),payload)
+    file.signature+='zz';assert.throws(()=>api.validateLicense('memory'))
+    for (const extra of [{stop_scope:{}},{license_id:null},{max_active_stops:0},{modules:['roads']}]) {
+        file=sign({...payload,...extra});assert.throws(()=>api.validateLicense('memory'))
+    }
+    file=sign(payload);file.payload.max_active_stops++;assert.throws(()=>api.validateLicense('memory'),/signature/i)
 })

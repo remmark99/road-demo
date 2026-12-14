@@ -60,7 +60,7 @@ export async function createLicenseDraft(input: LicenseInput, actor: string): Pr
     const licenseId = nextLicenseId(input.prefix, year, (existing || []).map(row => row.license_id))
     const { error: insertError } = await db.from('licenses').insert({
       license_id: licenseId, customer_id: customerId, contract_no: input.contractNo, modules: input.modules,
-      max_cameras: input.maxCameras, expires_at: input.expiresAt, signing_key_id: SIGNING_KEY_ID,
+      max_active_stops: input.maxActiveStops, expires_at: input.expiresAt, signing_key_id: SIGNING_KEY_ID,
       status: 'pending', issued_by: actor, notes: input.notes,
     })
     if (insertError?.code === '23505') continue // номер успели занять — берём следующий
@@ -74,12 +74,12 @@ export async function createLicenseDraft(input: LicenseInput, actor: string): Pr
 export async function updateLicense(id: string, input: LicenseInput, actor: string): Promise<void> {
   const db = registry()
   const { data: row, error } = await db.from('licenses')
-    .select('license_id,status,contract_no,modules,max_cameras,expires_at').eq('id', id).maybeSingle()
+    .select('license_id,status,contract_no,modules,max_active_stops,expires_at').eq('id', id).maybeSingle()
   if (error) throw new Error('License read failed')
   if (!row) throw new LicenseEditError('Лицензия не найдена')
 
   const sameModules = [...(row.modules || [])].sort().join() === [...input.modules].sort().join()
-  const rightsChanged = !sameModules || row.max_cameras !== input.maxCameras || Date.parse(row.expires_at) !== Date.parse(input.expiresAt)
+  const rightsChanged = !sameModules || row.max_active_stops !== input.maxActiveStops || Date.parse(row.expires_at) !== Date.parse(input.expiresAt)
   const statusChanged = input.status !== null && input.status !== row.status
   if (statusChanged && row.status === 'pending' && input.status === 'active') {
     throw new LicenseEditError('Черновик становится действующим только после подписи (license_tool.py sign)')
@@ -91,7 +91,7 @@ export async function updateLicense(id: string, input: LicenseInput, actor: stri
   if (rightsChanged) {
     const { error: rpcError } = await db.rpc('set_entitlements', {
       p_license_id: row.license_id, p_reason: input.reason, p_actor: actor,
-      p_max_cameras: input.maxCameras, p_modules: input.modules, p_expires_at: input.expiresAt,
+      p_max_active_stops: input.maxActiveStops, p_modules: input.modules, p_expires_at: input.expiresAt,
     })
     if (rpcError) throw new Error(`set_entitlements failed: ${rpcError.code}`)
   }

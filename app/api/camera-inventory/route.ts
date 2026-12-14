@@ -23,9 +23,9 @@ export async function GET(request: Request) {
     if (!modules.length) return reply([])
     const inventory = await db.from('cameras').select('id,camera_index,bus_stop_id,module,name,description,lat,lng,updated_at,fov_angle,fov_direction,fov_distance').in('module',modules).order('camera_index')
     if (inventory.error) return reply({error:'Инвентарь недоступен'},503)
-    let ids: Set<number> | null
+    let ids: Set<number>
     try { ids = await liveStopIds() } catch { ids = new Set() } // no stop stream on errors/mismatch
-    const allowed = (row: {module:string;bus_stop_id:number|null}) => row.module !== 'stops' || ids === null || (row.bus_stop_id !== null && ids.has(row.bus_stop_id))
+    const allowed = (row: {module:string;bus_stop_id:number|null}) => row.module !== 'stops' || (row.bus_stop_id !== null && ids.has(row.bus_stop_id))
     const analytics = new URL(request.url).searchParams.get('view') === 'analytics'
     const permitted = inventory.data.filter(allowed)
     const urls = new Map<number,{status:string|null;rtsp_url?:string|null;hls_url?:string|null}>()

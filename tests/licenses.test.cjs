@@ -62,7 +62,7 @@ test('without a registry a user sees the signed license of this server, with no 
   const previous = { url: process.env.LICENSE_DB_URL, key: process.env.LICENSE_DB_SERVICE_ROLE_KEY, demo: process.env.LICENSE_DEMO_MODULES }
   delete process.env.LICENSE_DB_URL; delete process.env.LICENSE_DB_SERVICE_ROLE_KEY
   process.env.LICENSE_DEMO_MODULES = 'roads,parks'
-  const signed = { license_id: 'SGT-1', customer: 'Администрация г. Сургут', hardware_id: null, issued_at: '2026-08-07T00:00:00Z', expires_at: '2099-08-07T23:59:59Z', modules: ['stops'], max_cameras: 30, contract_no: 'Договор №17/2026' }
+  const signed = { license_id: 'SGT-1', customer: 'Администрация г. Сургут', hardware_id: null, issued_at: '2026-08-07T00:00:00Z', expires_at: '2099-08-07T23:59:59Z', modules: ['stops'], max_active_stops: 30, contract_no: 'Договор №17/2026' }
   let active = signed
   const counted = []
   try {
@@ -181,7 +181,7 @@ test('detail reads only explicit stops, paginates cameras, keeps every camera an
   const previous = keys.map(key => process.env[key])
   Object.assign(process.env, { LICENSE_USER_CUSTOMERS: JSON.stringify({ [userId]: customerId }), LICENSE_DB_URL: 'http://db', LICENSE_DB_SERVICE_ROLE_KEY: 'test', LICENSE_RESOURCE_SCOPES: JSON.stringify({ [licenseId]: { city: 'surgut', stopIds: [42,162] } }) })
   const selections = [], ranges = [], filters = []; let inventoryReads = 0
-  const license = { id: licenseId, license_id: 'SRG', customer_id: customerId, customers: { name: 'Сургут' }, modules: ['stops'], max_cameras: 30, status: 'active', expires_at: null }
+  const license = { id: licenseId, license_id: 'SRG', customer_id: customerId, customers: { name: 'Сургут' }, modules: ['stops'], max_active_stops: 30, status: 'active', expires_at: null }
   try {
     const server = load('lib/licenses/server.ts', { 'server-only': {}, '@supabase/supabase-js': { createClient: () => ({ from: table => ({ select: () => {
       if(table === 'license_modules') return Promise.resolve({ data: [], error: null })
@@ -226,7 +226,7 @@ test('platform inventory fallback is explicit per customer, keeps every camera a
   const env={LICENSE_USER_CUSTOMERS:JSON.stringify({[userId]:customerId}),LICENSE_DB_URL:'http://db',LICENSE_DB_SERVICE_ROLE_KEY:'test',LICENSE_RESOURCE_SCOPES:'{}',LICENSE_PLATFORM_CUSTOMER_ID:customerId};const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));Object.assign(process.env,env)
   let reads=0
   try {
-    const license={id:licenseId,license_id:'SRG',customer_id:customerId,modules:['smoking'],max_cameras:30,customers:{name:'Клиент'},status:'active',expires_at:null}
+    const license={id:licenseId,license_id:'SRG',customer_id:customerId,modules:['smoking'],max_active_stops:null,customers:{name:'Клиент'},status:'active',expires_at:null}
     const server=load('lib/licenses/server.ts',{'server-only':{},'@supabase/supabase-js':{createClient:()=>({from:table=>({select:()=>{
       if(table==='license_modules')return Promise.resolve({data:[]})
       if(table==='license_support')return {in:()=>Promise.resolve({error:{code:'PGRST205'}})}
@@ -236,7 +236,7 @@ test('platform inventory fallback is explicit per customer, keeps every camera a
       const q={in:(field,ids)=>{if(table==='cameras'){assert.equal(field,'module');assert.deepEqual(ids,['stops'])}else assert.deepEqual(ids,[42]);return q},order:()=>q,range:()=>q,then:r=>r(table==='cameras'?{count:31,data:Array.from({length:31},(_,i)=>({id:i+1,camera_index:i,name:'Camera',module:'stops',bus_stop_id:i===30?null:42,hls_url:'secret'}))}:{data:[{id:42,name:'Остановка',address:'Адрес'}]})};return q
     }})}}}})
     const detail=await server.readLicenseDetail(licenseId,userId)
-    assert.equal(detail.inventorySource,'platform');assert.equal(detail.cameraCount,31);assert.equal(detail.cameras.length,31);assert.equal(detail.license.max_cameras,30)
+    assert.equal(detail.inventorySource,'platform');assert.equal(detail.cameraCount,31);assert.equal(detail.cameras.length,31);assert.equal(detail.license.max_active_stops,undefined)
     assert.equal(detail.cameras[30].stopName,null);assert.equal(detail.stops.length,1);assert.ok(!JSON.stringify(detail).includes('secret'))
     const before=reads;process.env.LICENSE_PLATFORM_CUSTOMER_ID=licenseId
     const unavailable=await server.readLicenseDetail(licenseId,userId);assert.equal(unavailable.inventorySource,'unavailable');assert.equal(reads,before)
@@ -249,14 +249,15 @@ test('with a registry the admin route reads every customer and marks the answer 
   const previous = keys.map(key => process.env[key])
   Object.assign(process.env, { LICENSE_DB_URL: 'http://db', LICENSE_DB_SERVICE_ROLE_KEY: 'test' })
   delete process.env.LICENSE_USER_CUSTOMERS
+  let extra = {}
   const filters = []
   try {
     const server = load('lib/licenses/server.ts', { 'server-only': {}, '@/lib/notifications/admin': {}, '@supabase/supabase-js': { createClient: () => ({ from: table => ({ select: () => {
       if (table === 'license_modules') return Promise.resolve({ data: [{ key: 'stops', label: 'Остановочные павильоны' }], error: null })
       if (table === 'license_support') return { in: () => Promise.resolve({ data: [], error: null }) }
-      const row = { id: licenseId, license_id: 'SRG-2026-001', customer_id: customerId, customers: { name: 'Администрация' }, contract_no: '17/2026', modules: ['stops'], max_cameras: 30, status: 'active', issued_at: '2026-10-15T00:00:00Z', expires_at: '2027-08-07T23:59:59Z' }
+      const row = { id: licenseId, license_id: 'SRG-2026-001', customer_id: customerId, customers: { name: 'Администрация' }, contract_no: '17/2026', modules: ['stops'], max_active_stops: 30, status: 'active', issued_at: '2026-10-15T00:00:00Z', expires_at: '2027-08-07T23:59:59Z' }
       const q = { order: () => q, range: () => q, eq: (field, value) => { filters.push([field, value]); return q },
-        in: () => Promise.resolve({ data: [{ id: licenseId, signed: { expires_at: '2027-08-07T23:59:59Z', modules: ['stops'], max_cameras: 30 } }], error: null }),
+        in: () => Promise.resolve({ data: [{ id: licenseId, signed: { ...extra, expires_at: '2027-08-07T23:59:59Z', modules: ['stops'], max_active_stops: 30 } }], error: null }),
         then: resolve => resolve({ data: [row], error: null, count: 1 }) }
       return q
     } }) }) } })
@@ -267,6 +268,8 @@ test('with a registry the admin route reads every customer and marks the answer 
     assert.deepEqual(filters, [])
     assert.deepEqual(result.licenses.map(license => [license.customer, license.contract_no, license.needs_signing]), [['Администрация', '17/2026', false]])
     assert.equal(result.moduleLabels.stops, 'Остановочные павильоны')
+    extra={stop_scope:{}}
+    assert.equal((await server.readLicensesForAdmin()).licenses[0].needs_signing,true)
   } finally { keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i] }) }
 })
 
@@ -287,14 +290,17 @@ test('license panel decides from the registry flag who may sign', () => {
 const { parseLicenseInput, nextLicenseId, addYears } = load('lib/licenses/editor.ts')
 const { isPerpetual, PERPETUAL_EXPIRES_AT } = load('lib/licenses/types.ts')
 test('license form: perpetual term, per-module support and validation', () => {
-  const base = { customerName: 'Администрация', modules: ['stops','roads'], maxCameras: 40, expiresOn: '2027-08-07', support: { stops: '2027-01-31', roads: '' } }
+  const base = { customerName: 'Администрация', modules: ['stops','roads'], maxActiveStops: 40, expiresOn: '2027-08-07', support: { stops: '2027-01-31', roads: '' } }
   const created = parseLicenseInput(base, 'create').value
   assert.equal(created.expiresAt, '2027-08-07T23:59:59Z')
   assert.deepEqual(created.support, [{ module: 'stops', support_until: '2027-01-31' }])
+  const {maxActiveStops, ...nonStop} = base
+  assert.equal(parseLicenseInput({...nonStop, modules:['roads'],support:{}}, 'create').value.maxActiveStops,null)
+  assert.equal(created.maxActiveStops,40)
   assert.equal(created.prefix, 'LIC')
   assert.equal(parseLicenseInput({ ...base, perpetual: true, expiresOn: '' }, 'create').value.expiresAt, PERPETUAL_EXPIRES_AT)
   assert.ok(isPerpetual(PERPETUAL_EXPIRES_AT)); assert.ok(!isPerpetual('2027-08-07T23:59:59Z')); assert.ok(!isPerpetual(null))
-  for (const bad of [{ modules: [] }, { modules: ['smoking'] }, { modules: ['stops','stops'] }, { maxCameras: -1 }, { maxCameras: 1.5 },
+  for (const bad of [{ modules: [] }, { modules: ['smoking'] }, { modules: ['stops','stops'] }, { maxActiveStops: '1' }, { maxActiveStops: 0 }, { maxActiveStops: 2147483648 }, { maxCameras: 2 }, { modules:['roads'],support:{} }, { maxActiveStops: -1 }, { maxActiveStops: 1.5 },
     { expiresOn: '2027-02-30' }, { support: { parks: '2027-01-01' } }, { support: { stops: 'завтра' } }, { prefix: 'ЛИЦ' }, { customerName: '' }]) {
     assert.ok('error' in parseLicenseInput({ ...base, ...bad }, 'create'), JSON.stringify(bad))
   }

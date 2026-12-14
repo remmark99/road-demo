@@ -18,12 +18,12 @@ const NEW_CUSTOMER = 'new'
 function formFor(license: CustomerLicense | null): LicenseForm {
   const today = new Date().toISOString().slice(0, 10)
   if (!license) return {
-    customerId: null, customerName: '', prefix: 'SRG', contractNo: '', modules: ['stops'], maxCameras: 30,
+    customerId: null, customerName: '', prefix: 'SRG', contractNo: '', modules: ['stops'], maxActiveStops: 30,
     expiresOn: addYears(today, 1), perpetual: false, support: {}, status: '', reason: '', notes: '',
   }
   return {
     customerId: license.customer_id, customerName: license.customer, prefix: license.license_id.split('-')[0] || 'SRG',
-    contractNo: license.contract_no || '', modules: priceListModules(license.modules).filter(m => (LICENSE_MODULES as readonly string[]).includes(m)), maxCameras: license.max_cameras,
+    contractNo: license.contract_no || '', modules: priceListModules(license.modules).filter(m => (LICENSE_MODULES as readonly string[]).includes(m)), maxActiveStops: license.max_active_stops ?? 1,
     expiresOn: license.expires_at ? license.expires_at.slice(0, 10) : addYears(today, 1), perpetual: isPerpetual(license.expires_at),
     support: Object.fromEntries(license.support.map(row => [row.module, row.support_until])),
     status: license.status === 'expired' ? 'active' : license.status, reason: '', notes: '',
@@ -56,7 +56,7 @@ export function LicenseEditor({ license, customers, moduleLabels, open, onClose,
       const response = await fetch(creating ? '/api/admin/licenses' : `/api/admin/licenses/${encodeURIComponent(license!.id)}`, {
         method: creating ? 'POST' : 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, support, customerId: form.customerId === NEW_CUSTOMER ? null : form.customerId }),
+        body: JSON.stringify({ ...form, maxActiveStops: form.modules.includes('stops') ? form.maxActiveStops : undefined, support, customerId: form.customerId === NEW_CUSTOMER ? null : form.customerId }),
       })
       const result = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(result.error || 'Не удалось сохранить лицензию')
@@ -127,11 +127,11 @@ export function LicenseEditor({ license, customers, moduleLabels, open, onClose,
         </fieldset>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="license-cameras">Камер по лицензии</Label>
-            <Input id="license-cameras" type="number" min={0} max={10000} value={form.maxCameras}
-              onChange={e => set('maxCameras', Number(e.target.value))} />
-          </div>
+          {form.modules.includes('stops') && <div className="space-y-1.5">
+            <Label htmlFor="license-stops">Лимит активных остановок</Label>
+            <Input id="license-stops" type="number" min={1} max={2147483647} value={form.maxActiveStops}
+              onChange={e => set('maxActiveStops', Number(e.target.value))} />
+          </div>}
           <div className="space-y-1.5">
             <Label htmlFor="license-expires">Срок действия до</Label>
             <div className="flex flex-wrap items-center gap-2">

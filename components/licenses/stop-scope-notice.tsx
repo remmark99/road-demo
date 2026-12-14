@@ -1,11 +1,10 @@
 "use client"
 
 import {useEffect, useState} from 'react'
-import type {StopScope} from '@/lib/license'
 
 import type {ActivationSnapshot} from '@/lib/live-stop-scope'
 
-type Status = {state:'legacy'|'unavailable'|'mismatch'} | {state:'scoped'; enforced:boolean; outside?:boolean; scope?:StopScope; activation?:ActivationSnapshot}
+type Status = {state:'unavailable'} | {state:'scoped'; enforced:boolean; outside?:boolean; max_active_stops?:number; activation?:ActivationSnapshot}
 export function useStopScope({stopId}: {stopId?:number}) {
     const [answer,setAnswer] = useState<{url:string;status:Status} | null>(null)
     const url = '/api/license/stop-scope' + (stopId === undefined ? '' : `?stop=${stopId}`)
@@ -63,16 +62,11 @@ function QuotaEditor({activation,limit}:{activation:ActivationSnapshot;limit:num
 }
 
 export function StopScopeMessage({state}: {state:Status | null}) {
-    if (!state || state.state==='legacy') return null
-    if (state.state==='mismatch') return <p role="status">В базе действует другая лицензия остановок.</p>
+    if (!state) return null
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
-    const scope=state.scope
     return <div className="text-sm" role="status">
         {state.outside && <p>Остановка вне лицензии. Доступны только инвентарные данные и история.</p>}
-        {scope && 'mode' in scope && state.enforced && state.activation && <QuotaEditor activation={state.activation} limit={scope.max_active_stops} />}
-        {scope && 'licensed_stop_ids' in scope && <details><summary>Лицензия остановок: {scope.licensed_stop_ids.length} · до {scope.max_cameras_per_stop} камер и {scope.max_controllers_per_stop} контроллера на остановку</summary>
-            <p>Лицензированные ID: {scope.licensed_stop_ids.join(', ') || 'нет'}</p>
-        </details>}
+        {state.max_active_stops !== undefined && state.enforced && state.activation && <QuotaEditor activation={state.activation} limit={state.max_active_stops} />}
         {!state.enforced && <p>Применение этой лицензии в базе не подтверждено.</p>}
     </div>
 }

@@ -90,7 +90,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
     const [loading, setLoading] = useState(false)
 
     const scope = useStopScope({stopId:busStop?.id})
-    const live = scope?.state === "legacy" || (scope?.state === "scoped" && scope.enforced && scope.outside === false)
+    const live = (scope?.state === "scoped" && scope.enforced && scope.outside === false)
     const busStopId = busStop?.id
     useEffect(() => {
         if (!live || busStopId == null || historicalAt) {

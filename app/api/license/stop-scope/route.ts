@@ -16,7 +16,7 @@ export async function PUT(request:Request) {
         const profile=await client.from('profiles').select('role').eq('id',user.id).single()
         if (profile.error || profile.data?.role!=='admin') return reply({error:'Нет доступа'},403)
         const payload=validateLicense()
-        if (!payload.stop_scope || !('mode' in payload.stop_scope) || !payload.modules.includes('stops')) return reply({error:'Нет квоты'},403)
+        if (payload.max_active_stops === undefined || !payload.modules.includes('stops')) return reply({error:'Нет квоты'},403)
         const body=await request.json().catch(()=>null)
         const id=(v:unknown)=>v===null || (typeof v==='number' && Number.isInteger(v) && v>0 && v<=2147483647)
         if (!body || Object.keys(body).some(k=>!['digest','revision','remove_id','add_id'].includes(k)) ||
@@ -43,24 +43,8 @@ export async function GET(request: Request) {
         if (stop !== null && (!/^[1-9]\d*$/.test(stop) || !Number.isSafeInteger(Number(stop)))) return reply({error:'Неверный ID остановки'},400)
         const payload = validateLicense()
         if (!payload.modules.includes('stops')) return reply({state:'unavailable'},403)
-        const scope = payload.stop_scope
-        if (scope && 'mode' in scope) {
-            const activation=await quotaSnapshot(payload)
-            return stop===null ? reply({state:'scoped',enforced:true,scope,activation}) :
-                reply({state:'scoped',enforced:true,outside:!activation.active_stop_ids.includes(Number(stop))})
-        }
-        // Even an older credential can coexist with a previously installed DB policy.
-        const digest = createHash('sha256').update(canonicalJson(payload)).digest('hex')
-        let enforced = false
-        let installed = false
-        try {
-            const result = await createNotificationAdminClient().rpc('stop_scope_digest')
-            if (result.error) throw new Error('Policy unavailable')
-            installed = !result.error && typeof result.data === 'string'
-            enforced = !result.error && result.data === digest
-        } catch { return reply({state:'unavailable'},503) }
-        if (!scope) return reply({state:installed ? 'mismatch' : 'legacy'})
-        if (stop === null) return reply({state:'scoped',enforced,scope})
-        return reply({state:'scoped',enforced,outside:!scope.licensed_stop_ids.includes(Number(stop))})
+        const activation=await quotaSnapshot(payload)
+        return stop===null ? reply({state:'scoped',enforced:true,max_active_stops:payload.max_active_stops,activation}) :
+            reply({state:'scoped',enforced:true,outside:!activation.active_stop_ids.includes(Number(stop))})
     } catch { return reply({state:'unavailable'},503) }
 }

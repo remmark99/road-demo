@@ -24,6 +24,6 @@ export async function GET() {
             const { modules, demo } = withDemoModules(license.modules, process.env.LICENSE_DEMO_MODULES)
             return demo.length > 0 ? { modules, demo_modules: demo } : { modules }
         })(),
-        max_cameras: license.max_cameras,
+        max_active_stops: license.max_active_stops,
     })
 }
