@@ -25,8 +25,12 @@ ALTER TABLE public.bus_stop_merge ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authenticated read bus stop merge" ON public.bus_stop_merge;
 CREATE POLICY "Authenticated read bus stop merge"
   ON public.bus_stop_merge FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS "Anon read bus stop merge" ON public.bus_stop_merge;
+CREATE POLICY "Anon read bus stop merge"
+  ON public.bus_stop_merge FOR SELECT TO anon USING (true);
 REVOKE ALL ON public.bus_stop_merge FROM anon;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.bus_stop_merge FROM authenticated;
+GRANT SELECT (bus_stop_id, smart_transport_id, action, map_hidden_reason) ON public.bus_stop_merge TO anon;
 GRANT SELECT ON public.bus_stop_merge TO authenticated;
 GRANT ALL ON public.bus_stop_merge TO service_role;
 
@@ -35,6 +39,8 @@ CREATE OR REPLACE FUNCTION public.get_bus_stops_geojson()
  RETURNS jsonb
  LANGUAGE sql
  STABLE
+ SECURITY DEFINER
+ SET search_path = public, pg_temp
 AS $function$
   select jsonb_build_object(
     'type', 'FeatureCollection',
