@@ -55,13 +55,22 @@ const tables = {
     { bus_stop_id: 180, category: 'temperature', value: 4, recorded_at: iso(2) },
     { bus_stop_id: 180, category: 'humidity', value: 50, recorded_at: iso(2) },
   ],
+  temperature_episodes: [
+    { id: 1, bus_stop_id: 179, direction: 'low', confirmed_at: iso(24 * 60), ended_at: null },
+    { id: 2, bus_stop_id: 180, direction: 'high', confirmed_at: iso(60), ended_at: iso(5) },
+    { id: 3, bus_stop_id: 180, direction: 'low', confirmed_at: null, ended_at: null },
+    { id: 4, bus_stop_id: 180, direction: 'high', confirmed_at: iso(120), ended_at: iso(30) },
+    { id: 5, bus_stop_id: 180, direction: 'high', confirmed_at: iso(-1), ended_at: null },
+    { id: 6, bus_stop_id: 999, direction: 'high', confirmed_at: iso(5), ended_at: null },
+  ],
   controller_alerts: [],
   busyness_windows: [{ location_id: '73-24', window_start: iso(3), person_count_avg: 4, person_count_max: 6 }],
   profiles: [],
 }
-function fakeDb(rpc = {}) {
+function fakeDb(rpc = {}, serviceRole = false) {
   return {
     from(table) {
+      if (table === 'temperature_episodes' && serviceRole) throw new Error('episode reads must respect caller RLS')
       let rows = [...(tables[table] ?? [])], one = false
       const q = {
         select() { return q }, order() { return q },
@@ -73,6 +82,7 @@ function fakeDb(rpc = {}) {
         eq(k, v) { rows = rows.filter(r => r[k] === v); return q },
         in(k, v) { rows = rows.filter(r => v.includes(r[k])); return q },
         gte(k, v) { rows = rows.filter(r => r[k] >= v); return q },
+        lte(k, v) { rows = rows.filter(r => r[k] != null && r[k] <= v); return q },
         lt(k, v) { rows = rows.filter(r => r[k] < v); return q },
         range(a, b) { rows = rows.slice(a, b + 1); return q },
         limit(n) { rows = rows.slice(0, n); return q },
@@ -84,7 +94,7 @@ function fakeDb(rpc = {}) {
     rpc(name, args) { return Promise.resolve(rpc[name] ? { data: rpc[name](args), error: null } : { data: null, error: { message: 'no rpc' } }) },
   }
 }
-const admin = { createNotificationAdminClient: () => fakeDb() }
+const admin = { createNotificationAdminClient: () => fakeDb({}, true) }
 const server = load('lib/mcp/vector/server.ts', { '@/lib/notifications/admin': admin })
 const ctx = (rpc) => ({ db: fakeDb(rpc), now: NOW })
 const call = async (name, args, rpc) => {
@@ -121,12 +131,25 @@ test('stops are found by words, an ambiguous name lists candidates with ids', as
   assert.match((await call('get_stop', { stop: 'Сатурн' })).error, /не найдена/)
 })
 
+test('condition history loads overlapping confirmed intervals for visible stops only', async () => {
+  const data = load('lib/stop-conditions-data.ts', { '@/lib/notifications/admin': admin })
+  const from = NOW - 30 * 60_000
+  const response = await data.buildStopConditions(fakeDb(), from, NOW, NOW)
+  assert.deepEqual(response.stops[179].temperatureEpisodes, [
+    { direction: 'low', confirmedAt: Date.parse(iso(24 * 60)), endedAt: null },
+  ])
+  assert.deepEqual(response.stops[180].temperatureEpisodes, [
+    { direction: 'high', confirmedAt: Date.parse(iso(60)), endedAt: Date.parse(iso(5)) },
+  ])
+  assert.equal(response.stops[999], undefined)
+})
+
 test('a stop card joins equipment, sensors, events, outages and people', async () => {
   const card = (await call('get_stop', { stop: '179' })).data
   assert.equal(card.stop.name, 'Никольский (в центр)')
   assert.deepEqual(card.equipment.map(e => [e.kind, e.status]), [['камера', 'offline'], ['контроллер датчиков', 'online']])
   assert.equal(card.security_events_24h.total, 2)
-  assert.deepEqual(card.condition.issues.slice(0, 2), ['Температура вне нормы', 'Влажность вне нормы'])
+  assert.deepEqual(card.condition.issues.slice(0, 2), ['Температура ниже нормы', 'Влажность вне нормы'])
   assert.equal(card.people_now, 4)
   assert.equal(card.outages_7d.count, 1)
 })

@@ -10,6 +10,7 @@ import { CameraPlaceFilter } from '@/components/notifications/camera-place-filte
 import { buildCameraPlaces, buildStopPlaces, camerasOfStops, findStopPlace, filteredCameraIndexes, stopsOfCameras, notificationPeriodBounds, formatEventDuration, type NotificationPeriod, type CameraPlace } from '@/lib/notifications/feed-filters'
 import { fetchStopDirectory, type BusStopProperties } from '@/lib/api/bus-stops'
 import { formatCameraConfidence, binEpisodeConfidences, formatConfidencePercent, closedLyingEpisodeImage } from '@/lib/notifications/camera-evidence'
+import { getTemperatureEpisode, temperatureEpisodeSummary } from '@/lib/notifications/temperature-episode'
 import { getBinEpisode } from "@/lib/bin-episodes"
 import { fetchEquipmentOutagesByIds, type EquipmentOutage } from "@/lib/api/equipment"
 import { CAMERA_OFFLINE, CAMERA_ONLINE, getCameraOutageEpisode, getCameraOutageIds, mergeCameraLinkTypes, withoutOutageDuration } from "@/lib/notifications/camera-outage"
@@ -38,6 +39,7 @@ import {
   isRecoveryAlert,
   isGlassAlert,
   getCategoryColor,
+  RECOVERY_COLOR,
   controllerAlertMessage,
   CATEGORY_LABELS,
   CATEGORY_BADGE_LABELS,
@@ -2088,8 +2090,10 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
 
           {alerts.map((alert) => {
             const categoryLabel = CATEGORY_LABELS[alert.category] || "Событие датчика"
+            const temperature = getTemperatureEpisode(alert)
+            const summary = temperature && temperatureEpisodeSummary(temperature)
             const recovered = isRecoveryAlert(alert)
-            const message = controllerAlertMessage(alert)
+            const message = summary?.title ?? controllerAlertMessage(alert)
             const stopDisplay = getControllerAlertStopDisplay(alert, stopPlaces)
             const stopMapHref = controllerAlertStopMapHref(alert.bus_stop_id)
             const isPhoto = !!alert.clip_path && /\.(jpg|jpeg|png|webp)$/i.test(alert.clip_path)
@@ -2131,11 +2135,12 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
 
                     {/* Type */}
                     <div className="md:col-span-2 min-w-0">
-                      <Badge className={`max-w-full gap-1.5 overflow-hidden ${getCategoryColor(alert)}`}>
+                      <Badge className={`max-w-full gap-1.5 overflow-hidden ${temperature?.ended_at ? RECOVERY_COLOR : getCategoryColor(alert)}`}>
                         <ControllerCategoryIcon category={alert.category} className="h-3 w-3" />
                         <span className="truncate">{CATEGORY_BADGE_LABELS[alert.category] || categoryLabel}</span>
                       </Badge>
-                      {recovered && !isControllerLinkAlert(alert) && (
+                      {summary && <div className="mt-1 text-xs">{summary.status}</div>}
+                      {!summary && recovered && !isControllerLinkAlert(alert) && (
                         <div className="mt-1 text-xs text-muted-foreground">Вернулось в норму</div>
                       )}
                     </div>
@@ -2165,6 +2170,13 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
                     {/* What happened */}
                     <div className="md:col-span-4 min-w-0 text-sm">
                       <p className="break-words">{message}</p>
+                      {temperature && summary && (
+                        <div className="mt-1 space-y-0.5 text-xs text-muted-foreground">
+                          <p>Начало: {formatTime(temperature.started_at)} · {summary.startValue}</p>
+                          {temperature.ended_at && <p>Завершено: {formatTime(temperature.ended_at)} · {summary.endValue}</p>}
+                          <p>Длительность: {summary.duration}</p>
+                        </div>
+                      )}
                       {unverifiedGlass && (
                         <p className="mt-1 text-xs text-muted-foreground">
                           Кадров «до / после» нет: срабатывание не проверялось по камерам

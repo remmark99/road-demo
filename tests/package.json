@@ -2,9 +2,11 @@
   "name": "road-demo-tests",
   "private": true,
   "scripts": {
+    "test:temperature-episodes": "node --test temperature-episodes.test.mjs",
     "test:stop-cluster-list": "node --test stop-cluster-list.test.cjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
     "jsdom": "26.1.0",
     "tsx": "4.23.15"
   }
