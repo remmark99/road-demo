@@ -112,6 +112,11 @@ export function canonicalJson(value: unknown): string {
         .join(',') + '}'
 }
 
+function hardwareBindingRequired(): boolean {
+    const mode = process.env.LICENSE_REQUIRE_HARDWARE_BINDING
+    return mode !== undefined && mode !== '0'
+}
+
 export function validateLicense(filePath?: string): LicensePayload {
     const licensePath = filePath || process.env.LICENSE_FILE || path.join(process.cwd(), 'license.key')
 
@@ -155,30 +160,26 @@ export function validateLicense(filePath?: string): LicensePayload {
         throw new Error(`License expired on ${payload.expires_at}`)
     }
 
+    if (payload.hardware_id === null && hardwareBindingRequired()) {
+        throw new Error('Hardware binding required')
+    }
+    if (payload.hardware_id !== null) {
+        let localId: string
+        try {
+            localId = fs.readFileSync('/run/license-host/hardware-id', 'utf8')
+        } catch {
+            throw new Error('Hardware binding unavailable')
+        }
+        if (!/^dmi-v1:[a-f0-9]{64}$/.test(payload.hardware_id) ||
+            (localId !== payload.hardware_id && localId !== payload.hardware_id + '\n')) {
+            throw new Error('Hardware binding invalid')
+        }
+    }
     stopCapacity(payload) // only after signature and expiry verification
     return payload
 }
 
 export function getActiveLicense(): LicensePayload | null {
-    if (process.env.LICENSE_CHECK_ENABLED === 'false') {
-        return {
-            license_id: 'dev-unrestricted',
-            customer: 'Development',
-            hardware_id: null,
-            issued_at: '2020-01-01T00:00:00Z',
-            expires_at: '2099-01-01T00:00:00Z',
-            modules: [
-                'smoking',
-                'lying_person',
-                'dogs_without_people',
-                'abandoned_object',
-                'bin_fullness',
-                'busyness',
-                'stage2_verification',
-            ],
-        }
-    }
-
     try {
         return validateLicense()
     } catch (err) {

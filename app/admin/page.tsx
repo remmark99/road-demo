@@ -45,7 +45,7 @@ export default function AdminPage() {
     const [editRole, setEditRole] = useState('user')
 
     // Состав лицензии: админ выдаёт доступы только к купленным модулям.
-    // 'unknown' — спросить не удалось, список не фильтруем (откажет сервер);
+    // 'unknown' — спросить не удалось, выдавать нечего;
     // 'invalid' — действующей лицензии нет, выдавать нечего.
     const [licenseState, setLicenseState] = useState<LicenseState>('unknown')
     const [licenseModules, setLicenseModules] = useState<string[] | null>(null)
@@ -72,7 +72,7 @@ export default function AdminPage() {
             .catch(() => setCurrentUserId(null))
 
         // Что инстанс вправе выдать, знает только сервер: он читает подписанную
-        // лицензию. Не ответил — оставляем полный список, отказ вернёт API.
+        // лицензию. Не ответил — не предлагаем модули.
         fetch('/api/license')
             .then(res => res.json())
             .then((data: { valid?: boolean; modules?: string[] } | null) => {
@@ -80,7 +80,7 @@ export default function AdminPage() {
                 setLicenseState(data.valid ? 'ok' : 'invalid')
                 setLicenseModules(data.valid && Array.isArray(data.modules) ? data.modules : [])
             })
-            .catch(() => { /* сервер недоступен — список не сужаем, откажет API */ })
+            .catch(() => { /* сервер недоступен — выдавать нечего */ })
     }, [])
 
     const fetchUsers = async () => {
@@ -570,7 +570,7 @@ export default function AdminPage() {
                                     )}
                                     {licenseState === 'unknown' && (
                                         <p className="text-sm text-amber-400">
-                                            Состав лицензии получить не удалось: показан полный список, сервер отклонит всё, что не куплено.
+                                            Состав лицензии получить не удалось: выдача доступов временно недоступна.
                                         </p>
                                     )}
                                     {assignableModules.map(mod => (

@@ -30,20 +30,12 @@ export type LicenseState =
 /**
  * Оставить разделы, которые разрешает лицензия.
  *
- * `licenseModules === null` означает «спросить не удалось» — тогда ничего не
- * фильтруем. Транзиентный сбой `/api/license` не должен гасить оператору интерфейс:
- * конвейер в этот момент всё равно живёт по своей проверке лицензии, а пустой экран
- * без объяснения — это звонок в поддержку.
- *
- * Пустой массив, наоборот, означает определённый отказ, и разделы скрываются. Раньше
- * оба случая сводились к `!res.ok`, то есть отсутствие лицензии давало полный доступ.
+ * Без подтверждённой лицензии не открываем разделы из профиля.
  */
 export function filterModulesByLicense(
     userModules: readonly string[],
     licenseModules: readonly string[] | null,
 ): string[] {
-    if (licenseModules === null) return [...userModules]
-
     const granted = new Set(licenseModules)
     return userModules.filter(section => granted.has(section))
 }
@@ -107,17 +99,12 @@ export function moduleCatalog(): ModuleOption[] {
 /**
  * Что админ вправе выдать — только модули из лицензии.
  *
- * `licenseModules === null` означает «спросить не удалось», и тогда список не
- * фильтруется — тот же принцип, что в `filterModulesByLicense`: транзиентный сбой
- * не должен отбирать у админа возможность работать. Пустой массив, наоборот,
- * означает определённый отказ (лицензии нет, подпись не сошлась, срок вышел) —
- * выдавать нечего.
+ * Если лицензию проверить не удалось, выдавать нечего.
  *
  * Отсечка по лицензии есть и на сервере (`/api/admin/users`): интерфейс можно
  * обойти запросом, API — нет.
  */
 export function licensedCatalog(licenseModules: readonly string[] | null): ModuleOption[] {
-    if (licenseModules === null) return moduleCatalog()
     const granted = new Set(licenseModules)
     return moduleCatalog().filter((module) => granted.has(module.id))
 }

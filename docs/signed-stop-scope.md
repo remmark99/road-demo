@@ -10,6 +10,12 @@ The signed payload has exactly one capacity field: **top-level `max_active_stops
 
 Removal immediately revokes the old ID at commit. A replacement reserves but does not activate the new ID. The first snapshot after commit starts a 30-second drain on the database clock; the first snapshot after that interval admits the target and advances the revision. With no readers, admission waits. No other membership change is accepted during drain.
 
+## Customer frontend hardware binding
+
+Merge `deploy/customer-frontend-hardware.json` into the customer Swarm stack for the **frontend** service (use the actual service name in the base stack). This is a Compose overlay, not a standalone stack. It sets server-only `LICENSE_REQUIRE_HARDWARE_BINDING=1` and binds `/etc/vector-city/license-host/hardware-id` on the scheduled node to `/run/license-host/hardware-id` read-only. Provision this file through trusted host enrollment on each eligible node; do not copy it from the licensed node, bake it into an image, or substitute a shared volume. Restrict host writes to the provisioning authority. A privileged host operator can replace this file; this is not remote attestation.
+
+The file contains exactly `dmi-v1:` followed by 64 lowercase hexadecimal digits, optionally followed by one LF. The signed `hardware_id` has no LF. A bound credential always requires a fresh match, including during offline quota installation: run the verifier with the trusted evidence of the licensed host at the same runtime path. Missing/unreadable evidence or mismatch denies the license before modules or capacity are returned. Only an unset flag or exactly `0` allows a signed null ID; any other flag value requires binding. `LICENSE_CHECK_ENABLED=false` does not bypass verification. Verify the merged stack before any rollout; this overlay does not configure workers, the DB, or the media origin.
+
 ## Operator procedure
 
 1. Back up the credential, local selection and DB privately. Pause live traffic and writers, including workers, through migration and until prior leases expire. Install camera, controller credential, sensor and equipment-state schemas first. Verify service_role has its own camera SELECT grant. Apply `sql/signed_stop_scope.sql` as owner. Migration retires old projections and install overloads without converting rights or changing inventory. With no new installation, current stops are denied. Rerunning the migration after a new installation preserves it.
