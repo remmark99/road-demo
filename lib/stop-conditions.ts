@@ -2,7 +2,7 @@
  * Слой «Состояние остановок» на карте: зелёный — всё в норме, оранжевый — одно
  * нарушение, красный — два и больше, серый — данных нет.
  *
- * Критерии — только датчики остановки: температура и влажность в пределах норм
+ * Критерии — только датчики остановки: подтверждённые температурные эпизоды, влажность в пределах норм
  * из настроек анализа и целостность стекла (за последний час не было
  * срабатывания датчика стекла). Переполненная урна и события видеоаналитики —
  * инциденты, в состояние не входят. Всё считается на выбранный момент
@@ -69,7 +69,14 @@ export const OUTDOOR_MAX_AGE_MS = 60 * 60_000
 /** [время показания, температура, влажность]; null — этого показания в срезе не было. */
 export type ClimatePoint = [number, number | null, number | null]
 
+export interface TemperatureEpisode {
+    direction: 'low' | 'high'
+    confirmedAt: number
+    endedAt: number | null
+}
+
 export interface StopConditionSeries {
+    temperatureEpisodes: TemperatureEpisode[]
     /** Почасовые срезы показаний, по возрастанию времени. */
     climate: ClimatePoint[]
     /** Время срабатываний датчика стекла. */
@@ -125,20 +132,6 @@ function freshOutdoor(value: number | null | undefined, time: string | null | un
     return Number.isFinite(measured) && at - measured <= OUTDOOR_MAX_AGE_MS ? value : null
 }
 
-/**
- * Температура: нарушение, когда павильон теплее улицы меньше чем на дельту —
- * обогреватель не справляется. Холоднее улицы павильон не бывает, поэтому
- * «холоднее» здесь ничего не значит: смотрим на недостаток тепла, а не на холод.
- * Ровно на дельте ещё считается, что греет.
- */
-function notWarmEnough(indoor: number, outdoor: number | null, delta: number) {
-    return outdoor !== null && delta > 0 && indoor - outdoor < delta
-}
-
-function tooHotForStreet(indoor: number, outdoor: number | null, deltaMax: number) {
-    return outdoor !== null && deltaMax > 0 && indoor - outdoor > deltaMax
-}
-
 /** Влажность: одна дельта на обе стороны — и влажнее улицы, и суше. */
 function differsFromStreet(indoor: number, outdoor: number | null, delta: number) {
     return outdoor !== null && delta > 0 && Math.abs(indoor - outdoor) >= delta
@@ -164,31 +157,15 @@ export function stopConditionAt(
     const climate = series ? climateAt(series.climate, at) : null
     const temperature = climate?.[1] ?? null
     const humidity = climate?.[2] ?? null
-    // Каждая метрика сверяется со своим уличным временем: пропавшая влажность не гасит температуру.
-    const street = options?.street ?? null
-    const streetTemperature = freshOutdoor(street?.temperature, street?.temperatureTime, at)
-    const streetHumidity = freshOutdoor(street?.humidity, street?.humidityTime, at)
-
-    if (thresholds.tempEnabled && temperature !== null) {
-        known++
-        if (thresholds.tempDeltaEnabled) {
-            // При отсутствии свежего уличного значения дельту температуры не оцениваем
-            // (как и в src/controller/sensor_thresholds.py).
-            const crossed =
-                thresholds.tempDelta > 0 &&
-                thresholds.tempDeltaMax > 0 &&
-                thresholds.tempDelta >= thresholds.tempDeltaMax
-            if (streetTemperature !== null && !crossed) {
-                if (notWarmEnough(temperature, streetTemperature, thresholds.tempDelta)) {
-                    issues.push(`Температура: теплее улицы меньше чем на ${thresholds.tempDelta} °C`)
-                } else if (tooHotForStreet(temperature, streetTemperature, thresholds.tempDeltaMax)) {
-                    issues.push(`Температура: теплее улицы больше чем на ${thresholds.tempDeltaMax} °C`)
-                }
-            }
-        } else if (outside(temperature, thresholds.tempMin, thresholds.tempMax)) {
-            issues.push('Температура вне нормы')
+    // Показание для карточки, нарушение — только по времени подтверждения и закрытия.
+    for (const episode of series?.temperatureEpisodes ?? []) {
+        if (episode.confirmedAt <= at && (episode.endedAt === null || at < episode.endedAt)) {
+            known++
+            issues.push(episode.direction === 'low' ? 'Температура ниже нормы' : 'Температура выше нормы')
         }
     }
+    const street = options?.street
+    const streetHumidity = freshOutdoor(street?.humidity, street?.humidityTime, at)
     if (thresholds.humidityEnabled && humidity !== null) {
         known++
         if (thresholds.humidityDeltaEnabled && streetHumidity !== null) {

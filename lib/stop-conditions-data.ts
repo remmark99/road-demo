@@ -125,16 +125,29 @@ export async function buildStopConditions(db: Db, start: number, end: number, li
 
     const iso = (time: number) => new Date(time).toISOString()
     // Состояние остановки — только датчики: климат и стекло. Урны и видеоаналитика — инциденты.
-    const [climate, glass] = await Promise.all([
+    const [climate, glass, temperatureEpisodes] = await Promise.all([
         readClimate(db, stops.filter(s => s.ip_address).map(s => s.id), start, end),
         readAll<{ bus_stop_id: number | null; created_at: string; alarm: string | null; metadata: { glass_episode?: { started_at?: string } } | null }>((a, b) => db.from('controller_alerts')
             .select('bus_stop_id,created_at,alarm,metadata').in('category', [...CONDITION_GLASS_CATEGORIES])
             .gte('created_at', iso(start - INCIDENT_WINDOW_MS)).lt('created_at', iso(end)).order('id').range(a, b)),
+        // Пересечение с окном: начало эпизода может быть задолго до начала истории.
+        readAll<{ bus_stop_id: number; direction: 'low' | 'high'; confirmed_at: string; ended_at: string | null }>((a, b) => db
+            .from('temperature_episodes').select('bus_stop_id,direction,confirmed_at,ended_at')
+            .in('bus_stop_id', stops.map(stop => stop.id))
+            .lte('confirmed_at', iso(end)).or(`ended_at.is.null,ended_at.gt.${iso(start)}`)
+            .order('id').range(a, b)),
     ])
 
     const series: Record<string, StopConditionSeries> = {}
-    const of = (stopId: number) => (series[stopId] ??= { climate: [], incidents: [] })
+    const of = (stopId: number) => (series[stopId] ??= { climate: [], incidents: [], temperatureEpisodes: [] })
     for (const [stopId, points] of climate) of(stopId).climate = points
+    for (const row of temperatureEpisodes) {
+        of(row.bus_stop_id).temperatureEpisodes.push({
+            direction: row.direction,
+            confirmedAt: Date.parse(row.confirmed_at),
+            endedAt: row.ended_at === null ? null : Date.parse(row.ended_at),
+        })
+    }
     for (const alert of glass) {
         // Эпизод стекла обновляется на месте: после закрытия alarm = normal, но срабатывание было.
         const episode = alert.metadata?.glass_episode
