@@ -42,6 +42,7 @@ export const RUSSIAN_ALERT_MESSAGES: Record<string, string> = {
   dogs_without_people: "Обнаружены собаки без людей",
   bin_full: "Зафиксирована переполненная урна",
   vandalism: "Обнаружен вандализм",
+  open_door: "Зафиксирована открытая дверь",
   trash_overflow: "Зафиксирована переполненная урна",
   trash_bin_overflow: "Зафиксирована переполненная урна",
   bin_overflow: "Зафиксирована переполненная урна",
@@ -77,7 +78,7 @@ function hasCyrillic(value: string) {
 }
 
 function hasLatin(value: string) {
-  return /[A-Za-z]/.test(value)
+  return /[A-Za-z]/.test(value.replace(/°\s?C/g, "°"))
 }
 
 export function getRussianAlertMessage(

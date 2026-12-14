@@ -121,6 +121,16 @@ for (const o of ours.filter(placeholder).sort((a, b) => a.id - b.id)) {
     take(o.id, best.id, 'matched_name')
 }
 
+// 2b. Остановки с оборудованием с тем же id в «Умном транспорте» (например #21 Дом творчества юных, где старая точка Excel стояла в 265 м)
+const stMap = new Map(st.map(s => [s.id, s]))
+for (const o of ours.filter(equipped)) {
+    if (stByOur.has(o.id)) continue
+    const same = stMap.get(o.id)
+    if (same && !ourByStop.has(same.id) && normalize(o.name).some(w => words(same.name).has(w))) {
+        take(o.id, same.id, 'matched_name')
+    }
+}
+
 // 3–4. Остальные наши строки
 for (const o of ours) {
     if (stByOur.has(o.id)) continue

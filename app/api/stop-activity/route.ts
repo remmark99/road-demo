@@ -41,12 +41,23 @@ async function freshnessMs() {
 
 /** Missing heartbeat schema is unavailable data, never proof of an outage. */
 async function loadBusStops(supabase: Awaited<ReturnType<typeof createClient>>): Promise<BusStopStatusRow[]> {
-    const { data, error } = await supabase
-        .from('bus_stops')
-        .select('id,controller_status,last_ping_at,last_ok_at,ip_address,has_controller')
-        .limit(10000)
+    const [{ data, error }, hidden] = await Promise.all([
+        supabase
+            .from('bus_stops')
+            .select('id,controller_status,last_ping_at,last_ok_at,ip_address,has_controller')
+            .limit(10000),
+        supabase
+            .from('bus_stop_merge')
+            .select('bus_stop_id')
+            .not('map_hidden_reason', 'is', null)
+            .limit(10000),
+    ])
 
-    if (!error) return (data ?? []) as BusStopStatusRow[]
+    if (!error) {
+        const hiddenIds = new Set(hidden.error ? [] : (hidden.data ?? []).map(r => r.bus_stop_id))
+        const rows = (data ?? []) as BusStopStatusRow[]
+        return hiddenIds.size > 0 ? rows.filter(r => !hiddenIds.has(r.id)) : rows
+    }
 
     console.error('Error fetching bus stop controller status:', error)
     throw new Error('Controller heartbeat unavailable')
