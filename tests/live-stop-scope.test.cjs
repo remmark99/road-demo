@@ -19,6 +19,12 @@ test('quota reads effective membership only from a matching authoritative snapsh
     for(const bad of [{digest:'stale'},{license_id:'other'},{revision:0},{active_stop_ids:[1,1]},{active_stop_ids:[1,2,3]},{active_stop_ids:['23']}])
         await assert.rejects(policy(payload,{data:{...data,...bad}}).liveStopIds())
 })
+test('a snapshot response cannot outlive the consumer lease',async()=>{
+    const payload={license_id:'synthetic',modules:['stops'],stop_scope:{mode:'quota',max_active_stops:1}}
+    const data={license_id:'synthetic',digest:createHash('sha256').update(JSON.stringify(payload)).digest('hex'),revision:1,active_stop_ids:[1],draining:false,pending_stop_id:null}
+    const rpc={then(resolve){setTimeout(()=>resolve({data}),100)}}
+    await assert.rejects(policy(payload,rpc).quotaSnapshot(payload,1),/lease|timeout/i)
+})
 test('unscoped requires confirmed empty DB; errors and rotation mismatch fail closed', async () => {
     const legacy = {modules:['stops']}
     assert.equal(await policy(legacy,{data:null}).liveStopIds(),null)

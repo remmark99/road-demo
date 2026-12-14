@@ -62,18 +62,21 @@ test('inventory preflight, real Postgres direct writes, and concurrent final slo
   const seed=Array.from({length:106},(_,i)=>2000+i), hash='b'.repeat(64)
   const grant={mode:'quota',max_active_stops:106,max_cameras_per_stop:4,max_controllers_per_stop:1}
   const install=(ids)=>a.query('select stop_license.install_quota($1,$2,$3,$4,$5)',[grant,'2099-01-01',hash,'synthetic',ids])
-  await assert.rejects(install([...seed,2106]),/limit/i);await install(seed)
+  await assert.rejects(install([...seed,2106]),/limit/i);await install(seed.slice(0,-1))
   const snapshot=async(c)=>(await c.query('select public.stop_activation_snapshot() s')).rows[0].s
   const change=(c,v,old,next)=>c.query('select public.change_stop_activation($1,$2,$3,$4)',[hash,v,old,next])
   await a.query('set role authenticated');await assert.rejects(snapshot(a),/permission denied/);await assert.rejects(change(a,1,2000,2106),/permission denied/)
   await a.query('reset role; set role service_role');await b.query('set role service_role')
+  const before=await snapshot(a);assert.equal(before.active_stop_ids.length,105)
+  await a.query('begin');await change(a,before.revision,null,seed.at(-1));const lastSlot=assert.rejects(change(b,before.revision,null,2107),/stale/i)
+  await a.query('commit');await lastSlot
   const start=await snapshot(a);assert.equal(start.license_id,'synthetic');assert.deepEqual(start.active_stop_ids,seed)
   await assert.rejects(change(a,start.revision,null,2106),/limit/i)
   await a.query('begin');await change(a,start.revision,2000,2106)
   const competing=assert.rejects(change(b,start.revision,2001,2107),/stale|pending/i)
   const observer=await client();let blocked=false
   for(let i=0;i<100&&!blocked;i++) {blocked=(await observer.query('select cardinality(pg_blocking_pids($1))>0 blocked',[b.processID])).rows[0].blocked;if(!blocked)await new Promise(r=>setTimeout(r,10))}
-  assert.equal(blocked,true);await a.query('commit');await competing
+  assert.equal(blocked,true);assert.deepEqual((await snapshot(observer)).active_stop_ids,seed);await a.query('commit');await competing
   const drain=await snapshot(b);assert.equal(drain.active_stop_ids.length,105);assert.ok(!drain.active_stop_ids.includes(2000)&&!drain.active_stop_ids.includes(2106));assert.ok(drain.revision>start.revision)
   await assert.rejects(change(a,drain.revision,null,2000),/pending/i)
   assert.equal((await observer.query('select public.stop_live_allowed(2106) ok')).rows[0].ok,false)

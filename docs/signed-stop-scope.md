@@ -1,5 +1,15 @@
 # Signed stop scope: installation and release checks
 
+## Replaceable stop quota
+
+A signed `stop_scope` with `mode: "quota"` signs only `max_active_stops` and the 4/1 equipment limits. A trusted owner seeds membership once on an unscoped installation by passing a **separate private** JSON file (`active_stop_ids` array) as the second argument after the verified credential path to `scripts/verified-stop-policy.mjs`. Use the same private pipeline below. A rerun cannot overwrite selection. Fixed-policy or quota credential rotation is not a reseed path; migration from an installed policy needs a separately reviewed owner procedure.
+
+Under Cameras, an authenticated administrator can add, remove or replace a stop. The write RPC requires the verified credential digest and displayed membership revision. The database checks inventory, quota and per-stop caps under the same serialization lock as equipment writes. Removal immediately revokes the old ID. A replacement reserves the new ID without activating it. The first snapshot after the revocation commits starts a 30-second drain using the database clock; the first snapshot after that interval completes admission and advances the revision. No other membership changes are accepted during drain. With no readers, admission waits. Inventory and history are not erased.
+
+`POST /rest/v1/rpc/stop_activation_snapshot` on the primary (service role, **not** a read-only transaction or replica) returns the signed credential identity/digest, membership revision, effective `active_stop_ids`, and pending state. Consumers must match the verified grant, bound each lease to **at most 10 seconds from request start**, reject timed-out, invalid or regressing results, and terminate old sessions when the lease expires. A reserved target is never effective. Database tests establish serialization, not deployed worker or media-origin revocation. Those staging gates below still apply.
+
+## Fixed signed scope (existing installations)
+
 Only the distinct `bus_stops.id` values in the verified credential authorize stop devices. Each named stop has four camera slots and one controller slot (the `bus_stops` row, not a second slot for its credentials). `legacy_camera_bindings` may be omitted or `[]`; any binding invalidates the credential. Never put customer IDs, credentials, or inventory exports in this repository.
 
 ## Operator procedure (manual; never run on startup)
