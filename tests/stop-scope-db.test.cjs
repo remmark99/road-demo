@@ -46,8 +46,8 @@ test('inventory preflight, real Postgres direct writes, and concurrent final slo
   await assert.rejects(a.query("update bus_stops set ip_address='192.0.2.1' where id=20"),/controller/i)
   await a.query("insert into cameras select i,i,10,'stops' from generate_series(1,3) i")
   await a.query('begin'); await a.query("insert into cameras values(4,4,10,'stops')")
-  const blocked=assert.rejects(b.query("insert into cameras values(5,5,10,'stops')"),/limit/i)
-  await a.query('commit');await blocked
+  const cameraRace=assert.rejects(b.query("insert into cameras values(5,5,10,'stops')"),/limit/i)
+  await a.query('commit');await cameraRace
   assert.equal((await a.query('select count(*)::int as n from cameras where bus_stop_id=10')).rows[0].n,4)
   await a.query("update cameras set name='full stop metadata' where bus_stop_id=10")
   await assert.rejects(a.query("insert into cameras values(100,100,null,'stops')"),/outside/i)
@@ -57,5 +57,30 @@ test('inventory preflight, real Postgres direct writes, and concurrent final slo
   await assert.rejects(a.query("update cameras set module='stops',bus_stop_id=10 where id=4"),/serialize|limit/i);await a.query('rollback')
   assert.equal((await a.query('select name from cameras where id=7')).rows[0].name,'legacy')
   assert.equal((await a.query('select ip_address from bus_stops where id=20')).rows[0].ip_address,'192.0.2.2')
+  // Run the quota scenario on a new (unscoped) installation with synthetic stock.
+  await a.query("truncate stop_license.policy; insert into stop_license.policy(singleton) values(true); insert into bus_stops(id) select i from generate_series(2000,2110) i")
+  const seed=Array.from({length:106},(_,i)=>2000+i), hash='b'.repeat(64)
+  const grant={mode:'quota',max_active_stops:106,max_cameras_per_stop:4,max_controllers_per_stop:1}
+  const install=(ids)=>a.query('select stop_license.install_quota($1,$2,$3,$4,$5)',[grant,'2099-01-01',hash,'synthetic',ids])
+  await assert.rejects(install([...seed,2106]),/limit/i);await install(seed)
+  const snapshot=async(c)=>(await c.query('select public.stop_activation_snapshot() s')).rows[0].s
+  const change=(c,v,old,next)=>c.query('select public.change_stop_activation($1,$2,$3,$4)',[hash,v,old,next])
+  await a.query('set role authenticated');await assert.rejects(snapshot(a),/permission denied/);await assert.rejects(change(a,1,2000,2106),/permission denied/)
+  await a.query('reset role; set role service_role');await b.query('set role service_role')
+  const start=await snapshot(a);assert.equal(start.license_id,'synthetic');assert.deepEqual(start.active_stop_ids,seed)
+  await assert.rejects(change(a,start.revision,null,2106),/limit/i)
+  await a.query('begin');await change(a,start.revision,2000,2106)
+  const competing=assert.rejects(change(b,start.revision,2001,2107),/stale|pending/i)
+  const observer=await client();let blocked=false
+  for(let i=0;i<100&&!blocked;i++) {blocked=(await observer.query('select cardinality(pg_blocking_pids($1))>0 blocked',[b.processID])).rows[0].blocked;if(!blocked)await new Promise(r=>setTimeout(r,10))}
+  assert.equal(blocked,true);await a.query('commit');await competing
+  const drain=await snapshot(b);assert.equal(drain.active_stop_ids.length,105);assert.ok(!drain.active_stop_ids.includes(2000)&&!drain.active_stop_ids.includes(2106));assert.ok(drain.revision>start.revision)
+  await assert.rejects(change(a,drain.revision,null,2000),/pending/i)
+  assert.equal((await observer.query('select public.stop_live_allowed(2106) ok')).rows[0].ok,false)
+  await assert.rejects(observer.query("insert into cameras values(66,66,2106,'stops')"),/outside/i)
+  await observer.query('select pg_sleep(30.1)');const admitted=await snapshot(a)
+  assert.ok(admitted.revision>drain.revision);assert.equal(admitted.active_stop_ids.length,106);assert.ok(admitted.active_stop_ids.includes(2106));assert.ok(!admitted.active_stop_ids.includes(2000));await observer.query("insert into cameras values(66,66,2106,'stops')")
+  await change(b,admitted.revision,2106,null);const removed=await snapshot(b);await assert.rejects(change(a,removed.revision,null,2107),/pending/i)
+  console.log(`PostgreSQL: competing session lock observed; active ${start.active_stop_ids.length}→${drain.active_stop_ids.length}→${admitted.active_stop_ids.length}; revisions ${start.revision}→${drain.revision}→${admitted.revision}`)
  } finally {for(const c of clients) await c.end();await pg.stop();rmSync(dir,{force:true,recursive:true})}
 })
