@@ -6,7 +6,7 @@ function load(file) {
   const module = { exports: {} }
   const absolute = path.resolve(root, file)
   const code = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  new Function('require', 'module', 'exports', code)(id => id.startsWith('./') ? load(path.relative(root, path.resolve(path.dirname(absolute), id + '.ts'))) : require(id), module, module.exports)
+  new Function('require', 'module', 'exports', code)(id => id.startsWith('.') ? load(path.relative(root, path.resolve(path.dirname(absolute), id + '.ts'))) : require(id), module, module.exports)
   return module.exports
 }
 const { equipmentStatusSheets, localDateTime, humanDuration } = load('lib/exports/equipment-status-report.ts')

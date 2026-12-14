@@ -8,7 +8,7 @@ export type CustomerLicense = {
   issued_at: string
   expires_at: string | null
   modules: string[]
-  max_cameras: number
+  max_active_stops?: number
   users: { id: string; email: string }[]
   /** Срок технической поддержки по модулям, отдельно от срока лицензии. */
   support: LicenseSupport[]

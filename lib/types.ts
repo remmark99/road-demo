@@ -15,6 +15,7 @@ export interface Camera {
   fovDirection: number  // degrees 0-360 (0 = North)
   fovDistance: number   // meters
   module?: string
+  excluded?: boolean
   busStopId?: number | null
 }
 

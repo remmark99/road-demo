@@ -1,3 +1,4 @@
+import {filterLiveStops, liveStopIds} from '@/lib/live-stop-scope'
 import { NextResponse } from 'next/server'
 
 import {
@@ -73,7 +74,7 @@ async function buildBody(): Promise<StopActivityResponse> {
             .from('stop_sensor_states')
             .select('bus_stop_id,element,category,alarm,updated_at')
             .limit(10000),
-        supabase.from('cameras').select('camera_index,bus_stop_id,status').limit(10000),
+        createNotificationAdminClient().from('cameras').select('camera_index,bus_stop_id,status').eq('module','stops').limit(10000),
         // Тот же статус, что на вкладке «Оборудование».
         supabase.from('equipment_state').select('equipment_type,equipment_id,status').limit(10000),
         supabase.from('equipment_outages').select('equipment_id').eq('equipment_type', 'controller').is('ended_at', null).limit(10000),
@@ -107,23 +108,17 @@ export async function GET() {
     const user = await getAuthenticatedUser()
     if (!user) return jsonError('Требуется авторизация', 401)
 
-    const now = Date.now()
-    if (sharedCache && now - sharedCache.at < SHARED_CACHE_MS) {
-        return NextResponse.json(sharedCache.body, { headers: { 'Cache-Control': 'no-store' } })
-    }
-
-    // Параллельные запросы в одно окно ждут один и тот же расчёт.
-    if (!inflight) {
-        inflight = buildBody()
-            .then((body) => {
-                sharedCache = { at: Date.now(), body }
-                return body
-            })
-            .finally(() => { inflight = null })
-    }
     try {
-        const body = await inflight
-        return NextResponse.json(body, { headers: { 'Cache-Control': 'no-store' } })
+        const ids = await liveStopIds()
+        let body = sharedCache && Date.now() - sharedCache.at < SHARED_CACHE_MS ? sharedCache.body : null
+        if (!body) {
+            inflight ??= buildBody().then(value => {
+                sharedCache = {at:Date.now(),body:value}
+                return value
+            }).finally(() => { inflight = null })
+            body = await inflight
+        }
+        return NextResponse.json({...body, stops:filterLiveStops(body.stops,ids)}, {headers:{'Cache-Control':'no-store'}})
     } catch (error) {
         console.error('Stop activity unavailable:', error)
         return jsonError('Статус оборудования временно недоступен', 503)

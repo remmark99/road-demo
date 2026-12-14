@@ -21,7 +21,7 @@ function SupportLines({ license, moduleLabels }: { license: CustomerLicense; mod
 }
 
 // Состав лицензии позициями прайс-листа платформы от 01.10.2026: право пользования
-// модулем, лицензии на камеры и техподдержка отдельной строкой со сроком.
+// модулем, лимит активных остановок и техподдержка отдельной строкой со сроком.
 function PriceComposition({ license, moduleLabels, connected }: { license: CustomerLicense; moduleLabels: Record<string, string>; connected: number | null }) {
   const support = new Map(license.support.map(row => [row.module, row.support_until]))
   return <div className="space-y-3 text-sm">
@@ -35,16 +35,8 @@ function PriceComposition({ license, moduleLabels, connected }: { license: Custo
                 </p>}
       </div>
     }) : <p className="text-muted-foreground">Модули не указаны</p>}
-    <div className="rounded-md border p-3">
-      <p className="font-medium">Лицензии на камеры с видеоаналитикой</p>
-      <div className="mt-1 flex flex-wrap gap-x-6 gap-y-1 text-muted-foreground">
-        <span>Куплено: <span className="font-medium text-foreground">{license.max_cameras}</span></span>
-        {connected !== null && <>
-          <span>Подключено: <span className="font-medium text-foreground">{connected}</span></span>
-          <span>Осталось: <span className={`font-medium ${connected > license.max_cameras ? 'text-destructive' : 'text-foreground'}`}>{license.max_cameras - connected}</span></span>
-        </>}
-      </div>
-    </div>
+    {license.max_active_stops !== undefined && <p>Лимит активных остановок: {license.max_active_stops} (до 4 камер и 1 контроллера на остановку)</p>}
+    {connected !== null && <p>Камер в инвентаре: {connected}</p>}
   </div>
 }
 

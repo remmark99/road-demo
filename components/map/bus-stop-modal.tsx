@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react"
 import { type OutdoorTemperature } from "@/lib/sokol-temperature"
 import { PavilionTemperatureDelta, PavilionHumidityDelta } from "./sokol-temperature"
+import { StopScopeMessage, useStopScope } from "@/components/licenses/stop-scope-notice"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog"
 import { StopTemperatureChart } from "./stop-temperature-chart"
 import { CameraDetails } from "./video-modal"
@@ -88,9 +89,11 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
     const [realAlerts, setRealAlerts] = useState<ControllerAlert[]>([])
     const [loading, setLoading] = useState(false)
 
+    const scope = useStopScope({stopId:busStop?.id})
+    const live = (scope?.state === "scoped" && scope.enforced && scope.outside === false)
     const busStopId = busStop?.id
     useEffect(() => {
-        if (busStopId == null || historicalAt) {
+        if (!live || busStopId == null || historicalAt) {
             setRealReadings([])
             setRealAlerts([])
             return
@@ -128,7 +131,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
             isMounted = false
             unsubscribe()
         }
-    }, [busStopId, historicalAt])
+    }, [busStopId, historicalAt, live])
 
     if (!busStop) return null
 
@@ -138,6 +141,13 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
             <p>{busStop.sensor_data?.has_controller ? busStop.sensor_data.sensors_history_known === false ? "Датчики: нет истории" : busStop.sensor_data.sensors_online ? "Датчики в сети" : "Датчики не в сети" : "Датчики не установлены"}</p>
             <StopTemperatureChart stopId={busStop.id} historicalAt={historicalAt} />
             {cameras.map(camera => <p key={camera.id}>{camera.name}: {camera.historyStatus === "unknown" ? "нет истории" : camera.status === "online" ? "в сети" : "не в сети"}</p>)}
+        </DialogContent>
+    </Dialog>
+
+    if (!live) return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
+        <DialogContent><DialogHeader><DialogTitle>{busStop.name || "Остановка"}</DialogTitle>
+            <DialogDescription>Оперативные данные недоступны.</DialogDescription></DialogHeader>
+            <StopScopeMessage state={scope} />
         </DialogContent>
     </Dialog>
 
@@ -221,6 +231,7 @@ export function BusStopModal({ busStop, cameras, onClose, historicalAt, outdoorT
                             </Badge>
                         )}
                     </DialogDescription>
+                    <StopScopeMessage state={scope} />
                 </DialogHeader>
 
                 <Tabs key={`${busStop.id}-${busStop.initialTab ?? "cameras"}`} defaultValue={sensorsOnlyView ? "sensors" : busStop.initialTab ?? "cameras"}>

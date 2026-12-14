@@ -199,6 +199,9 @@ test('map rewind follows actual recoveries, preserves unknown dates, aliases and
     assert.equal(view(8).cams[0].status,'offline')
     assert.equal(cameras[0].status,'online')
     assert.equal(historicalCameras(cameras,null),cameras)
+    const mixed = [cameras[0], {...cameras[1], excluded:true}]
+    assert.deepEqual(historicalCameras(mixed,null),[cameras[0]])
+    assert.equal(historicalCameras(mixed,stopHistoryAt(history,at(8))).length,2)
 })
 
 test('history endpoint requires module access and pages past 1000 records',async()=>{

@@ -70,7 +70,7 @@ test('unknown popup never labels sensors offline or stop unequipped', () => {
 })
 test('modal telemetry effect depends on stop identity, not changing live properties', () => {
  const source = fs.readFileSync(path.resolve(__dirname, '../components/map/bus-stop-modal.tsx'), 'utf8')
- assert.match(source, /\[busStopId, historicalAt\]/)
+ assert.match(source, /\[busStopId, historicalAt, live\]/)
  assert.doesNotMatch(source, /\[busStop, historicalAt\]/)
 })
 test('readings cannot prove controller connectivity; only last_ok_at can', () => {

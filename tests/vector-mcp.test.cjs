@@ -79,6 +79,7 @@ function fakeDb(rpc = {}, serviceRole = false) {
           if (m) rows = rows.filter(r => r.ended_at === null || (m[1] === 'gt' ? r.ended_at > m[2] : r.ended_at >= m[2]))
           return q
         },
+        not(k, op, v) { assert.deepEqual([table, k, op, v], ['bus_stop_merge', 'map_hidden_reason', 'is', null]); rows = rows.filter(r => r[k] != null); return q },
         eq(k, v) { rows = rows.filter(r => r[k] === v); return q },
         in(k, v) { rows = rows.filter(r => v.includes(r[k])); return q },
         gte(k, v) { rows = rows.filter(r => r[k] >= v); return q },
@@ -87,7 +88,7 @@ function fakeDb(rpc = {}, serviceRole = false) {
         range(a, b) { rows = rows.slice(a, b + 1); return q },
         limit(n) { rows = rows.slice(0, n); return q },
         maybeSingle() { one = true; return q }, single() { one = true; return q },
-        then(resolve) { resolve({ data: one ? rows[0] ?? null : rows, error: null }) },
+        then(resolve, reject) { return Promise.resolve({ data: one ? rows[0] ?? null : rows, error: null }).then(resolve, reject) },
       }
       return q
     },

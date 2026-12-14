@@ -8,7 +8,7 @@ export type LicenseForm = {
   prefix: string
   contractNo: string
   modules: string[]
-  maxCameras: number
+  maxActiveStops: number
   expiresOn: string
   perpetual: boolean
   support: Record<string, string>
@@ -23,7 +23,7 @@ export type LicenseInput = {
   prefix: string
   contractNo: string | null
   modules: string[]
-  maxCameras: number
+  maxActiveStops: number | null
   expiresAt: string
   support: { module: string; support_until: string }[]
   status: string | null
@@ -62,6 +62,8 @@ export function parseLicenseInput(body: unknown, mode: 'create' | 'update'): { v
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Некорректный запрос' }
   const form = body as Partial<Record<keyof LicenseForm, unknown>>
 
+  if (Object.keys(form).some(k => !['customerId','customerName','prefix','contractNo','modules','maxActiveStops','expiresOn','perpetual','support','status','reason','notes'].includes(k))) return { error: 'Неизвестное поле лицензии' }
+
   const customerId = typeof form.customerId === 'string' && form.customerId ? form.customerId : null
   if (customerId && !UUID.test(customerId)) return { error: 'Некорректный клиент' }
   const customerName = text(form.customerName, 200)
@@ -73,10 +75,14 @@ export function parseLicenseInput(body: unknown, mode: 'create' | 'update'): { v
   const known = new Set<string>(LICENSE_MODULES)
   const modules = Array.isArray(form.modules) ? form.modules.filter((m): m is string => typeof m === 'string') : []
   if (!modules.length) return { error: 'Выберите хотя бы один модуль' }
-  if (modules.some(m => !known.has(m)) || new Set(modules).size !== modules.length) return { error: 'Некорректный список модулей' }
+  if (modules.length !== (form.modules as unknown[]).length || modules.some(m => !known.has(m)) || new Set(modules).size !== modules.length) return { error: 'Некорректный список модулей' }
 
-  const maxCameras = Number(form.maxCameras)
-  if (!Number.isInteger(maxCameras) || maxCameras < 0 || maxCameras > 10000) return { error: 'Число камер — целое от 0 до 10000' }
+  let maxActiveStops: number | null = null
+  if (modules.includes('stops')) {
+    const limit = form.maxActiveStops
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 2147483647) return { error: 'Лимит остановок — целое от 1 до 2147483647' }
+    maxActiveStops = limit
+  } else if ('maxActiveStops' in form) return { error: 'Лимит остановок требует модуль остановок' }
 
   let expiresAt = PERPETUAL_EXPIRES_AT
   if (form.perpetual !== true) {
@@ -101,7 +107,7 @@ export function parseLicenseInput(body: unknown, mode: 'create' | 'update'): { v
   }
 
   return { value: {
-    customerId, customerName, prefix, contractNo: text(form.contractNo, 200), modules, maxCameras, expiresAt,
+    customerId, customerName, prefix, contractNo: text(form.contractNo, 200), modules, maxActiveStops, expiresAt,
     support, status, reason: text(form.reason, 500), notes: text(form.notes, 1000),
   } }
 }

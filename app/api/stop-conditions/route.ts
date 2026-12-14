@@ -1,3 +1,4 @@
+import {filterLiveStops, liveStopIds} from '@/lib/live-stop-scope'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getStopConditionsCached, parseConditionWindow } from '@/lib/stop-conditions-data'
@@ -19,7 +20,8 @@ export async function GET(request: NextRequest) {
 
     try {
         const payload = await getStopConditionsCached(db, window.start, window.end, window.liveEnd)
-        return NextResponse.json(payload, { headers: { 'Cache-Control': 'private, no-store' } })
+        const stops = window.liveEnd >= now ? filterLiveStops(payload.stops, await liveStopIds()) : payload.stops
+        return NextResponse.json({...payload, stops}, { headers: { 'Cache-Control': 'private, no-store' } })
     } catch (e) {
         console.error('Stop conditions failed:', e instanceof Error ? e.message : 'unknown error')
         return NextResponse.json({ error: 'Состояние остановок временно недоступно' }, { status: 503 })

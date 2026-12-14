@@ -79,7 +79,7 @@ function route({ authenticated = true, role = 'admin', authError = null, profile
         // Лицензия читается из файла на диске; в тесте она задаётся составом модулей.
         '@/lib/license': { getActiveLicense: () => license === null ? null : {
             license_id: 'TEST-2026-001', customer: 'Тестовый заказчик', hardware_id: null,
-            issued_at: '2026-01-01', expires_at: '2030-01-01', modules: license, max_cameras: 30,
+            issued_at: '2026-01-01', expires_at: '2030-01-01', modules: license, ...(license.includes('stops') ? {max_active_stops:30} : {}),
         } },
         'next/server': { NextResponse: { json: (body, options = {}) => ({ status: 200, body, clone: () => ({ json: async () => body }), ...options }) } },
         'next/headers': { cookies: async () => ({ getAll: () => cookies, set() {} }) },

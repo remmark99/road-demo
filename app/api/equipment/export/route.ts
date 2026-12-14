@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
                 .lt('started_at', new Date(period.end).toISOString()).or(`ended_at.is.null,ended_at.gt.${new Date(period.start).toISOString()}`).order('id').range(a, b)),
             readAll<{ id: number; ip_address: string | null; has_controller: boolean | null }>((a, b) => supabase.from('bus_stops').select('id,ip_address,has_controller').order('id').range(a, b)),
             inventoryOnly ? Promise.resolve([]) : readAll<DailySensorEvent>((a, b) => supabase.from('controller_alerts').select('created_at,bus_stop_id,category,alarm,element')
-                .gte('created_at', new Date(period.start).toISOString()).lt('created_at', new Date(period.end).toISOString()).order('created_at').order('id').range(a, b)),,
+                .gte('created_at', new Date(period.start).toISOString()).lt('created_at', new Date(period.end).toISOString()).order('created_at').order('id').range(a, b)),
             // Статус «сейчас» для файла: тот же источник, что у вкладки «Оборудование».
             readAll<EquipmentStatusRow>((a, b) => supabase.from('equipment_state').select('equipment_type,equipment_id,status')
                 .order('equipment_type').order('equipment_id').range(a, b)),

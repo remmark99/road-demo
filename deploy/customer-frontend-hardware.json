@@ -1,0 +1,14 @@
+{
+  "version": "3.8",
+  "services": {
+    "frontend": {
+      "environment": { "LICENSE_REQUIRE_HARDWARE_BINDING": "1" },
+      "volumes": [{
+        "type": "bind",
+        "source": "/etc/vector-city/license-host/hardware-id",
+        "target": "/run/license-host/hardware-id",
+        "read_only": true
+      }]
+    }
+  }
+}

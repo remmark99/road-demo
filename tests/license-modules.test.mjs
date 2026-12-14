@@ -14,7 +14,7 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 const ts = require('typescript')
 
-const { filterModulesByLicense } = (() => {
+const { filterModulesByLicense, licensedCatalog } = (() => {
     const exports = {}
     const code = ts.transpileModule(
         readFileSync(new URL('../lib/license-modules.ts', import.meta.url), 'utf8'),
@@ -23,6 +23,10 @@ const { filterModulesByLicense } = (() => {
     new Function('exports', code)(exports)
     return exports
 })()
+
+test('unverified license does not offer assignable modules', () => {
+    assert.deepEqual(licensedCatalog(null), [])
+})
 
 const USER = ['stops', 'roads', 'asr']
 
@@ -48,10 +52,8 @@ test('невалидная лицензия скрывает всё', () => {
     assert.deepEqual(filterModulesByLicense(USER, []), [])
 })
 
-test('недоступный /api/license ничего не фильтрует', () => {
-    // null = спросить не удалось. Транзиентный сбой не должен гасить интерфейс:
-    // конвейер в этот момент всё равно живёт по своей проверке лицензии.
-    assert.deepEqual(filterModulesByLicense(USER, null), USER)
+test('недоступный /api/license не открывает модули профиля', () => {
+    assert.deepEqual(filterModulesByLicense(USER, null), [])
 })
 
 test('пустые права пользователя остаются пустыми', () => {

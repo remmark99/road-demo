@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server'
 import { getActiveLicense } from '@/lib/license'
 import { withDemoModules } from '@/lib/license-modules'
 
+export const dynamic = 'force-dynamic'
+const headers = { 'Cache-Control': 'private, no-store' }
+
 export async function GET() {
     const license = getActiveLicense()
 
@@ -12,7 +15,7 @@ export async function GET() {
                 modules: [],
                 error: 'License is invalid or missing',
             },
-            { status: 403 }
+            { status: 403, headers }
         )
     }
 
@@ -24,6 +27,6 @@ export async function GET() {
             const { modules, demo } = withDemoModules(license.modules, process.env.LICENSE_DEMO_MODULES)
             return demo.length > 0 ? { modules, demo_modules: demo } : { modules }
         })(),
-        max_cameras: license.max_cameras,
-    })
+        max_active_stops: license.max_active_stops,
+    }, { headers })
 }

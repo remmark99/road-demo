@@ -1,7 +1,7 @@
 import 'server-only'
 import { createClient } from '@supabase/supabase-js'
 import { createNotificationAdminClient } from '@/lib/notifications/admin'
-import { getActiveLicense } from '../license'
+import { getActiveLicense, stopCapacity, type LicensePayload } from '../license'
 import { inventoryModules, parseResourceScopes, russianCameraName, russianModuleLabel, type LicenseDetail, type LicenseStop } from './resources'
 import { parseCustomerBindings, licenseStatus, type CustomerLicense, type LicenseResponse } from './types'
 
@@ -19,7 +19,7 @@ function readSignedLicense(): LicenseResponse {
       id: license.license_id, license_id: license.license_id, customer_id: '', customer: license.customer,
       contract_no: license.contract_no ?? null,
       status: licenseStatus('active', license.expires_at), issued_at: license.issued_at, expires_at: license.expires_at,
-      modules: license.modules, max_cameras: license.max_cameras, users: [], support: [], source: 'signed',
+      modules: license.modules, max_active_stops: license.max_active_stops, users: [], support: [], source: 'signed',
     }],
     moduleLabels: {},
     linked: true,
@@ -48,7 +48,7 @@ export async function readCustomerLicenses(userId?: string): Promise<LicenseResp
   const licenses: LicenseResponse['licenses'] = []
   const batchSize = 200
   for (let start = 0; ;) {
-    let query = db.from('licenses').select('id,license_id,customer_id,contract_no,status,issued_at,expires_at,modules,max_cameras,customers(name)', { count: 'exact' }).order('id').range(start, start + batchSize - 1)
+    let query = db.from('licenses').select('id,license_id,customer_id,contract_no,status,issued_at,expires_at,modules,max_active_stops,customers(name)', { count: 'exact' }).order('id').range(start, start + batchSize - 1)
     if (customerId) query = query.eq('customer_id', customerId)
     const { data, error, count } = await query
     if (error || !data) throw new Error('License DB read failed')
@@ -57,7 +57,7 @@ export async function readCustomerLicenses(userId?: string): Promise<LicenseResp
       licenses.push({ id: row.id, license_id: row.license_id, customer_id: row.customer_id,
         customer: customer?.name || 'Клиент не указан', contract_no: row.contract_no,
         status: licenseStatus(row.status, row.expires_at), issued_at: row.issued_at,
-        expires_at: row.expires_at, modules: row.modules || [], max_cameras: row.max_cameras, users: [], support: [] })
+        expires_at: row.expires_at, modules: row.modules || [], max_active_stops: row.max_active_stops ?? undefined, users: [], support: [] })
     }
     if (count === null || count === undefined) throw new Error('License count unavailable')
     start += data.length
@@ -112,10 +112,12 @@ async function attachSigningState(db: RegistryClient, licenses: CustomerLicense[
 
 function signedMatches(signed: unknown, license: CustomerLicense): boolean {
   if (!signed || typeof signed !== 'object') return false
-  const payload = signed as { expires_at?: unknown; modules?: unknown; max_cameras?: unknown }
-  const sameModules = Array.isArray(payload.modules) &&
-    [...payload.modules].map(String).sort().join() === [...license.modules].sort().join()
-  return sameModules && payload.max_cameras === license.max_cameras &&
+  const payload = signed as LicensePayload
+  try {
+    if (stopCapacity(payload) !== license.max_active_stops) return false
+  } catch { return false }
+  const sameModules = payload.modules.length === license.modules.length && payload.modules.every(m => license.modules.includes(m))
+  return sameModules &&
     typeof payload.expires_at === 'string' && license.expires_at !== null &&
     Date.parse(payload.expires_at) === Date.parse(license.expires_at)
 }
@@ -177,7 +179,7 @@ export async function readLicenseDetailForAdmin(id: string): Promise<LicenseDeta
 }
 
 // Карточка подписанной лицензии: камеры не перечисляем, а считаем по купленным
-// модулям — администратору нужны числа «Куплено / Подключено / Осталось», а не
+// модулям — администратору нужен фактический размер инвентаря, а не
 // сотни строк инвентаря.
 async function readSignedLicenseDetail(id: string): Promise<LicenseDetail | null> {
   const result = signedDetail(id)

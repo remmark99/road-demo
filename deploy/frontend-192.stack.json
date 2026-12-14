@@ -1,0 +1,75 @@
+{
+  "version": "3.8",
+  "services": {
+    "frontend192": {
+      "image": "${IMAGE}",
+      "environment": {
+        "LICENSE_REQUIRE_HARDWARE_BINDING": "1"
+      },
+      "volumes": [
+        {
+          "type": "bind",
+          "source": "${LICENSE}",
+          "target": "/app/license.key",
+          "read_only": true
+        },
+        {
+          "type": "bind",
+          "source": "${HARDWARE_ID}",
+          "target": "/run/license-host/hardware-id",
+          "read_only": true
+        }
+      ],
+      "networks": [
+        "dokploy-network"
+      ],
+      "stop_grace_period": "10s",
+      "deploy": {
+        "replicas": 1,
+        "placement": {
+          "constraints": [
+            "node.id==${NODE}",
+            "node.role==manager"
+          ]
+        },
+        "restart_policy": {
+          "condition": "any",
+          "delay": "5s"
+        },
+        "update_config": {
+          "parallelism": 1,
+          "order": "start-first",
+          "failure_action": "rollback",
+          "monitor": "5s"
+        },
+        "rollback_config": {
+          "parallelism": 1,
+          "order": "start-first",
+          "failure_action": "pause",
+          "monitor": "5s"
+        },
+        "endpoint_mode": "vip",
+        "labels": {
+          "traefik.enable": "true",
+          "traefik.http.middlewares.frontend192-route-id.headers.customresponseheaders.X-Frontend-Route": "frontend192-site",
+          "traefik.http.routers.frontend192-site.entrypoints": "websecure",
+          "traefik.http.routers.frontend192-site.middlewares": "frontend192-route-id",
+          "traefik.http.routers.frontend192-site.priority": "150",
+          "traefik.http.routers.frontend192-site.rule": "Host(`192.168.205.125`)",
+          "traefik.http.routers.frontend192-site.service": "frontend192-site",
+          "traefik.http.routers.frontend192-site.tls": "true",
+          "traefik.http.services.frontend192-site.loadbalancer.server.port": "3000",
+          "traefik.swarm.network": "dokploy-network"
+        }
+      },
+      "env_file": [
+        "${RUNTIME_ENV}"
+      ]
+    }
+  },
+  "networks": {
+    "dokploy-network": {
+      "external": true
+    }
+  }
+}
