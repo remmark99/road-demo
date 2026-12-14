@@ -292,7 +292,8 @@ export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: str
             'abandoned_object',
             'dogs_without_people',
             'bin_full',
-            'vandalism'
+            'vandalism',
+            'open_door'
         ]
     },
     // Отключения камер (backend equipment-monitor). Отдельно от
@@ -547,6 +548,12 @@ export const ALERT_TYPE_CONFIG: Record<string, { label: string; icon: string; co
         label: 'Вандализм',
         icon: 'spray-can',
         color: 'text-fuchsia-400 bg-fuchsia-500/20 border-fuchsia-500/30',
+        category: 'bus_stop_monitoring'
+    },
+    open_door: {
+        label: 'Открытая дверь',
+        icon: 'door-open',
+        color: 'text-rose-400 bg-rose-500/20 border-rose-500/30',
         category: 'bus_stop_monitoring'
     },
     camera_offline: {
