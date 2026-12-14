@@ -159,7 +159,7 @@ export function stopConditionAt(
     const humidity = climate?.[2] ?? null
     // Показание для карточки, нарушение — только по времени подтверждения и закрытия.
     for (const episode of series?.temperatureEpisodes ?? []) {
-        if (episode.confirmedAt <= at && (episode.endedAt === null || at < episode.endedAt)) {
+        if (thresholds.tempEnabled && episode.confirmedAt <= at && (episode.endedAt === null || at < episode.endedAt)) {
             known++
             issues.push(episode.direction === 'low' ? 'Температура ниже нормы' : 'Температура выше нормы')
         }

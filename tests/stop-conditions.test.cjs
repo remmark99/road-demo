@@ -54,7 +54,8 @@ test('missing data is grey, not green; stale climate older than two hours is ign
 
 test('a switched-off metric is not judged', () => {
   const off = { ...norms, tempEnabled: false }
-  assert.equal(stopConditionAt(series({ climate: [[T - 60_000, 40, 50]] }), off, T, { hasCameras: false }).level, 'ok')
+  assert.equal(stopConditionAt(series({ climate: [[T - 60_000, 40, 50]],
+    temperatureEpisodes: [{ direction: 'high', confirmedAt: T, endedAt: null }] }), off, T).level, 'ok')
 })
 
 test('thresholds come from the settings override, then the backend catalog, then built-in defaults', () => {

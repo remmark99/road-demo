@@ -2,7 +2,7 @@
 BEGIN;
 ALTER TABLE public.controller_alerts ADD COLUMN IF NOT EXISTS metadata jsonb DEFAULT '{}';
 CREATE TABLE IF NOT EXISTS public.temperature_episodes (
-  alert_id uuid NOT NULL UNIQUE,
+  alert_id text NOT NULL UNIQUE,
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   bus_stop_id integer NOT NULL REFERENCES public.bus_stops(id) ON DELETE CASCADE,
   direction text NOT NULL CHECK (direction IN ('low','high')),
@@ -48,6 +48,7 @@ CREATE OR REPLACE FUNCTION public.record_temperature_observations(
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path=public,pg_temp AS $$
 DECLARE
   obs record; s public.temperature_episode_state%ROWTYPE; e public.temperature_episodes%ROWTYPE;
+  aid public.controller_alerts.id%TYPE;
   verdict text; result jsonb := '{}';
 BEGIN
   IF p_at IS NULL OR NOT isfinite(p_at) OR p_at > now()+interval '1 minute'
@@ -67,8 +68,9 @@ BEGIN
       END IF;
       IF verdict IS NOT NULL AND e.id IS NOT NULL AND verdict <> e.direction THEN
         UPDATE public.temperature_episodes SET ended_at=p_at,end_value=obs.value WHERE id=e.id RETURNING * INTO e;
+        aid := e.alert_id;
         UPDATE public.controller_alerts SET metadata=coalesce(metadata,'{}') || jsonb_build_object(
-          'temperature_episode', to_jsonb(e) || jsonb_build_object('status','closed')) WHERE id=e.alert_id;
+          'temperature_episode', (to_jsonb(e) - 'alert_id') || jsonb_build_object('status','closed')) WHERE id=aid;
         e.direction := NULL;
       END IF;
       IF verdict IS NULL OR verdict='normal' OR verdict=e.direction THEN
@@ -78,11 +80,14 @@ BEGIN
           s.candidate := verdict; s.since := p_at; s.first_value := obs.value;
         END IF;
         IF p_at-s.since >= make_interval(mins=>p_minutes) THEN
-          INSERT INTO public.temperature_episodes(alert_id,bus_stop_id,direction,started_at,confirmed_at,start_value)
-            VALUES(gen_random_uuid(),obs.id,verdict,s.since,p_at,s.first_value) RETURNING * INTO e;
-          INSERT INTO public.controller_alerts(id,metadata,module_name,bus_stop_id,element,address,category,value,alarm,prev_alarm,message)
-            VALUES(e.alert_id,jsonb_build_object('temperature_episode',to_jsonb(e) || jsonb_build_object('status','open')),'controller',obs.id,13,obs.address,'temperature',obs.value,'critical','normal',
-              CASE verdict WHEN 'low' THEN obs.low_message ELSE obs.high_message END);
+          -- Let controller_alerts generate its native key (as for glass episodes).
+          e := ROW(NULL,gen_random_uuid(),obs.id,verdict,s.since,p_at,s.first_value,NULL,NULL);
+          INSERT INTO public.controller_alerts(metadata,module_name,bus_stop_id,element,address,category,value,alarm,prev_alarm,message)
+            VALUES(jsonb_build_object('temperature_episode',(to_jsonb(e) - 'alert_id') || jsonb_build_object('status','open')),
+              'controller',obs.id,13,obs.address,'temperature',obs.value,'critical','normal',
+              CASE verdict WHEN 'low' THEN obs.low_message ELSE obs.high_message END) RETURNING id INTO aid;
+          e.alert_id := aid::text;
+          INSERT INTO public.temperature_episodes SELECT e.*;
           s.candidate := NULL; s.since := NULL; s.first_value := NULL;
         END IF;
       END IF;
