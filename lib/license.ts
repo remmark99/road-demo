@@ -2,7 +2,14 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 
-export interface StopScope {
+export interface QuotaScope {
+    mode: 'quota'
+    max_active_stops: number
+    max_cameras_per_stop: 4
+    max_controllers_per_stop: 1
+}
+export type StopScope = FixedStopScope | QuotaScope
+export interface FixedStopScope {
     licensed_stop_ids: number[]
     max_cameras_per_stop: 4
     max_controllers_per_stop: 1
@@ -13,6 +20,14 @@ export function parseStopScope(payload: Pick<LicensePayload, 'modules' | 'stop_s
     if (payload.stop_scope === undefined) return null // pre-scope credential
     const scope = payload.stop_scope
     const id = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= 2147483647
+    if (scope && 'mode' in scope) {
+        if (scope.mode !== 'quota' || !Array.isArray(payload.modules) || !payload.modules.includes('stops') ||
+            !id(scope.max_active_stops) || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
+            Object.keys(scope).some(k => !['mode','max_active_stops','max_cameras_per_stop','max_controllers_per_stop'].includes(k))) {
+            throw new Error('Unsupported signed stop quota')
+        }
+        return scope
+    }
     if (!scope || Object.keys(scope).some(k => !['licensed_stop_ids','max_cameras_per_stop','max_controllers_per_stop','legacy_camera_bindings'].includes(k)) || !Array.isArray(payload.modules) || !payload.modules.includes('stops') || scope.max_cameras_per_stop !== 4 || scope.max_controllers_per_stop !== 1 ||
         !Array.isArray(scope.licensed_stop_ids) || !scope.licensed_stop_ids.every(id) ||
         ('legacy_camera_bindings' in scope && (!Array.isArray(scope.legacy_camera_bindings) || scope.legacy_camera_bindings.length !== 0))) {
