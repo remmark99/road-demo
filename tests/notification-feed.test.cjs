@@ -161,6 +161,39 @@ test('sensor feed: the operator reads what happened, not a controller label', ()
   assert.equal(getCategoryColor({ category: 'temperature', alarm: 'normal' }), RECOVERY_COLOR)
   assert.equal(getCategoryColor({ category: 'incident', alarm: 'alarm' }), CATEGORY_COLORS.incident)
 })
+test('temperature episode summary uses measured boundaries, not the confirmation time or alarm value', () => {
+  const { temperatureEpisodeSummary } = load('lib/notifications/temperature-episode.ts')
+  const episode = { direction: 'low', started_at: '2026-12-01T10:00:00Z', confirmed_at: '2026-12-01T10:10:00Z',
+    start_value: -4.5, ended_at: null, end_value: null }
+  const now = '2026-12-01T11:00:00Z'
+  const open = temperatureEpisodeSummary(episode, now)
+  assert.equal(open.status, 'Продолжается')
+  assert.equal(open.title, 'Температура ниже нормы')
+  assert.equal(open.startValue, '−4,5 °C')
+  assert.equal(open.endValue, null)
+  assert.equal(open.duration, '1 ч.')
+  const closed = temperatureEpisodeSummary({ ...episode, direction: 'high', start_value: 35,
+    ended_at: '2026-12-01T10:25:00Z', end_value: 0 }, now)
+  assert.equal(closed.status, 'Завершено')
+  assert.equal(closed.title, 'Температура выше нормы')
+  assert.equal(closed.endValue, '0 °C')
+  assert.equal(closed.duration, '25 мин.')
+})
+test('only a temperature alert with valid episode boundaries gets episode details', () => {
+  const { getTemperatureEpisode } = load('lib/notifications/temperature-episode.ts')
+  const episode = { direction: 'high', started_at: '2026-12-01T12:00:00Z', start_value: 36,
+    ended_at: null, end_value: null }
+  const alert = { category: 'temperature', metadata: { temperature_episode: episode } }
+  assert.deepEqual(getTemperatureEpisode(alert), episode)
+  const closed = { ...episode, ended_at: '2026-12-01T13:00:00Z', end_value: 25 }
+  assert.deepEqual(getTemperatureEpisode({ ...alert, metadata: { temperature_episode: closed } }), closed)
+  assert.equal(getTemperatureEpisode({ ...alert, metadata: {} }), null)
+  assert.equal(getTemperatureEpisode({ ...alert, category: 'humidity' }), null)
+  for (const bad of [{ direction: 'normal' }, { started_at: '' }, { start_value: null },
+    { ended_at: '2026-12-01T11:00:00Z' }, { ended_at: 'bad' }, { end_value: Infinity }]) {
+    assert.equal(getTemperatureEpisode({ ...alert, metadata: { temperature_episode: { ...episode, ...bad } } }), null)
+  }
+})
 test('stop choice carries between camera and sensor feeds', () => {
   const cameras=[{cameraIndex:10151,module:'stops',busStopId:10}, {cameraIndex:10152,module:'stops',busStopId:10}, {cameraIndex:10200,module:'stops',busStopId:20}, {cameraIndex:130,module:'roads',description:'Улица 30 лет Победы'}]
   const places=buildCameraPlaces(cameras,[{id:10,name:'Никольский'},{id:20,name:'Геолог'},{id:30,name:'Без камер'}])

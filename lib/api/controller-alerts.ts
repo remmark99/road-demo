@@ -14,7 +14,7 @@ export interface ControllerAlert {
     message: string
     clip_path?: string | null
     bus_stop_id?: number | null
-    metadata?: { glass_episode?: {
+    metadata?: { temperature_episode?: unknown; glass_episode?: {
         status: 'open' | 'closed'
         started_at: string
         last_seen_at: string
