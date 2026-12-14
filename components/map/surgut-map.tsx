@@ -2832,31 +2832,6 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
                   </div>
                 )}
                 {!stopConditionsSlot && stopConditionsBlock}
-                <div className="flex items-center space-x-2">
-                  <Checkbox id="smart-transport-stops" checked={showSmartTransportStops} onCheckedChange={(checked) => setShowSmartTransportStops(!!checked)} />
-                  <Label htmlFor="smart-transport-stops" className="text-sm cursor-pointer font-medium">Остановки «Умного транспорта»</Label>
-                </div>
-                {showSmartTransportStops && (
-                  <div className="text-xs text-muted-foreground pl-6 -mt-1 space-y-1">
-                    <div>
-                      {smartTransportStops
-                        ? `${smartTransportStops.features.length} остановок${smartTransportStops.features[0] ? `, выгрузка ${new Date(smartTransportStops.features[0].properties.fetched_at).toLocaleDateString("ru-RU")}` : ""}`
-                        : "Загрузка…"}
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2.5 h-2.5 rounded-full bg-[#8b5cf6]" />
-                      <span>Есть наша в пределах {SMART_TRANSPORT_MATCH_RADIUS_M} м</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
-                      <span>Ближайшая наша в {SMART_TRANSPORT_MATCH_RADIUS_M}–150 м</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <div className="w-2.5 h-2.5 rounded-full bg-[#ec4899]" />
-                      <span>Нашей рядом нет (&gt;150 м)</span>
-                    </div>
-                  </div>
-                )}
               </div>
             )}
 

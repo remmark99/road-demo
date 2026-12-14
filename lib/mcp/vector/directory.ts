@@ -52,14 +52,18 @@ export async function readAll<T>(page: (from: number, to: number) => PromiseLike
 }
 
 export async function loadDirectory(db: SupabaseClient): Promise<Directory> {
-    const [stops, districts, cameras, states] = await Promise.all([
+    const [rawStops, hiddenRows, districts, cameras, states] = await Promise.all([
         readAll<DirectoryStop>((a, b) => db.from('bus_stops')
             .select('id,name,short_name,description,address,district_id,ip_address,has_controller').order('id').range(a, b)),
+        db.from('bus_stop_merge').select('bus_stop_id').not('map_hidden_reason', 'is', null).limit(10000)
+            .then(r => r.error ? [] : (r.data ?? []) as { bus_stop_id: number }[]),
         readAll<{ id: number; name: string }>((a, b) => db.from('districts').select('id,name').order('id').range(a, b)),
         readAll<DirectoryCamera>((a, b) => db.from('cameras').select('camera_index,bus_stop_id,name').eq('module', 'stops').order('camera_index').range(a, b)),
         readAll<EquipmentStateRow>((a, b) => db.from('equipment_state')
             .select('equipment_type,equipment_id,bus_stop_id,location_id,status,status_since').order('equipment_type').order('equipment_id').range(a, b)),
     ])
+    const hiddenIds = new Set(hiddenRows.map(r => r.bus_stop_id))
+    const stops = hiddenIds.size > 0 ? rawStops.filter(s => !hiddenIds.has(s.id)) : rawStops
     const stopByCamera = new Map<number, number>()
     for (const camera of cameras) if (camera.bus_stop_id !== null) stopByCamera.set(camera.camera_index, camera.bus_stop_id)
     const stopByLocation = new Map<string, number>()

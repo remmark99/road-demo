@@ -15,7 +15,8 @@ import {
   Droplets,
   CircleAlert,
   PackageSearch,
-  Dog
+  Dog,
+  DoorOpen
 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
@@ -54,6 +55,11 @@ const typeConfig: Record<string, { icon: typeof AlertTriangle; label: string; cl
     icon: Dog,
     label: "Бездомные собаки",
     className: "bg-amber-500/20 text-amber-500 border-amber-500/30"
+  },
+  open_door: {
+    icon: DoorOpen,
+    label: "Открытая дверь",
+    className: "bg-rose-500/20 text-rose-400 border-rose-500/30"
   },
   default: {
     icon: AlertTriangle,

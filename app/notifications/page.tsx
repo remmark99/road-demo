@@ -5,6 +5,8 @@ import { EventsExport } from '@/components/notifications/events-export'
 import { getAbandonedEpisode } from '@/lib/notifications/abandoned-episode'
 import { getVandalismEpisode } from '@/lib/notifications/vandalism-episode'
 import { VandalismEvidencePanel } from '@/components/notifications/vandalism-evidence'
+import { getDoorEpisode } from '@/lib/notifications/door-episode'
+import { DoorEvidencePanel } from '@/components/notifications/door-evidence'
 import { PeriodFilter } from '@/components/notifications/period-filter'
 import { CameraPlaceFilter } from '@/components/notifications/camera-place-filter'
 import { buildCameraPlaces, buildStopPlaces, camerasOfStops, findStopPlace, filteredCameraIndexes, stopsOfCameras, notificationPeriodBounds, formatEventDuration, type NotificationPeriod, type CameraPlace } from '@/lib/notifications/feed-filters'
@@ -100,6 +102,7 @@ import {
   Flame,
   BusFront,
   DoorClosed,
+  DoorOpen,
   PackageSearch,
   PersonStanding,
   Route,
@@ -167,6 +170,8 @@ const alertIcons: Record<string, LucideIcon> = {
   transport_route_deviation: Route,
   transport_wait_overrun: Clock,
   transport_doors_not_opened: DoorClosed,
+  "door-open": DoorOpen,
+  open_door: DoorOpen,
   smoking: Cigarette,
   lying_person: PersonStanding,
   abandoned_object: PackageSearch,
@@ -1453,8 +1458,9 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
             const episodeIsOpen = episode?.status === "open"
             const abandonedEpisode = getAbandonedEpisode(alert)
             const vandalismEpisode = getVandalismEpisode(alert)
+            const doorEpisode = getDoorEpisode(alert)
             // Прогон сохранённой записи — разовая проверка: у неё нет «продолжается» и длительности.
-            const binEpisode = getBinEpisode(alert) || abandonedEpisode
+            const binEpisode = getBinEpisode(alert) || abandonedEpisode || doorEpisode
               || (vandalismEpisode && !vandalismEpisode.replay ? vandalismEpisode : null)
             // Boundary scores exist for bin episodes only (abandoned reuses the
             // same shape); they come from our trained classifier, not the VLM.
@@ -1467,7 +1473,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
               : outageEpisode ? outageEpisode.started_at : alert.timestamp
             // Раскрывать есть смысл, только когда есть что показать: фото или видео.
             // Массовое отключение раскрывается в список камер и остановок.
-            const expandable = !demoAlert && !!(binEpisode || vandalismEpisode || episode || alert.clip_path || outageList)
+            const expandable = !demoAlert && !!(binEpisode || vandalismEpisode || doorEpisode || episode || alert.clip_path || outageList)
             const duration = timedEvent && (binEpisode?.object_first_seen_at || timedEvent.started_at) ? formatEventDuration(binEpisode?.object_first_seen_at || timedEvent.started_at,
               timedEvent.status === 'open' ? new Date().toISOString() : timedEvent.ended_at || timedEvent.last_seen_at) : ['bin_full', 'lying_person', 'abandoned_object'].includes(alert.alert_type) ? 'не определена' : null
 
@@ -1625,7 +1631,23 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
                     </>
                   )}
 
-                  {isExpanded && expandable && !outageList && !vandalismEpisode && (
+                  {isExpanded && doorEpisode && (
+                    <>
+                      <DoorEvidencePanel episode={doorEpisode} onExpand={openLightbox} />
+                      {stopMapHref && (
+                        <div className="mt-3 flex justify-end" onClick={(e) => e.stopPropagation()}>
+                          <Button variant="outline" size="sm" asChild>
+                            <Link href={stopMapHref}>
+                              <MapPin className="h-3.5 w-3.5 mr-1.5" />
+                              Открыть остановку на карте
+                            </Link>
+                          </Button>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {isExpanded && expandable && !outageList && !vandalismEpisode && !doorEpisode && (
                     <div className="mt-4 pt-4 border-t">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {binEpisode ? (

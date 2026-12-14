@@ -74,6 +74,7 @@ export const NOTIFICATION_EVENT_TYPES: readonly NotificationEventTypeOption[] = 
   option("alerts", "stops", "dogs_without_people", "Бездомные собаки"),
   option("alerts", "stops", "bin_full", "Переполненная урна"),
   option("alerts", "stops", "vandalism", "Вандализм"),
+  option("alerts", "stops", "open_door", "Открытая дверь"),
   option("alerts", "stops", "camera_offline", "Камера не в сети"),
   option("alerts", "stops", "camera_online", "Камера снова в сети"),
   option("controller_alerts", "stops", "controller_offline", "Контроллер не на связи"),
