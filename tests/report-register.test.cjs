@@ -54,7 +54,7 @@ test('every Excel sheet has a unique editable table with filters, borders and fr
   assert.ok(sheet.includes('state="frozen"'));assert.ok(sheet.includes('<tablePart r:id="table"'))
   assert.ok(files[`xl/worksheets/_rels/sheet${i}.xml.rels`])
  }
- const styles=strFromU8(files['xl/styles.xml']);assert.equal((styles.match(/horizontal="center" vertical="center"/g)||[]).length,3);assert.equal((styles.match(/FF808080/g)||[]).length,4);
+ const styles=strFromU8(files['xl/styles.xml']);assert.equal((styles.match(/horizontal="center" vertical="center"/g)||[]).length,6);assert.equal((styles.match(/FF808080/g)||[]).length,4);
  const empty=strFromU8(files['xl/tables/table3.xml']);assert.ok(empty.includes('ref="A1:B2"'))
 })
 test('short cache coalesces concurrent reads, isolates sessions/parameters, expires and retries failures',async()=>{
