@@ -56,9 +56,10 @@ def panel(method, **fields):
         raise ImagePolicyError('panel requires TLS or loopback')
     headers = {'x-api-key': Path(os.environ['FRONTEND192_KEY_FILE']).read_text().strip(), 'Content-Type':'application/json'}
     fields['composeId'] = TARGET
-    endpoint = base + '/api/compose.' + method
-    with http(endpoint + ('?' + parse.urlencode(fields) if method == 'one' else ''), headers,
-              None if method == 'one' else json.dumps(fields).encode()) as response:
+    read = method in ('one', 'deployment.allByCompose')
+    endpoint = base + '/api/' + (method if '.' in method else 'compose.' + method)
+    with http(endpoint + ('?' + parse.urlencode(fields) if read else ''), headers,
+              None if read else json.dumps(fields).encode()) as response:
         return json.load(response)
 
 
@@ -87,18 +88,33 @@ def approved(sha):
     merges = github('commits/'+sha+'/pulls')
     if not any(p['merged_at'] and p['merge_commit_sha']==sha and p['base']['repo']['full_name']==REPO and p['base']['ref']==BRANCH for p in merges): return False
     runs = github('actions/workflows/frontend192.yml/runs?' + parse.urlencode(dict(event='push',branch=BRANCH,head_sha=sha,per_page=1)))['workflow_runs']
-    return bool(runs and runs[0]['conclusion']=='success' and runs[0]['path']==WORKFLOW and runs[0]['head_sha']==sha)
+    if not (runs and runs[0]['conclusion']=='success' and runs[0]['path']==WORKFLOW and runs[0]['head_sha']==sha): return False
+    jobs = github(f"actions/runs/{runs[0]['id']}/attempts/{runs[0]['run_attempt']}/jobs")['jobs']
+    return {j['name']:j['conclusion'] for j in jobs} == {'build':'success','functional':'success','publish':'success'}
 
 
 def image_for(sha):
-    # The release marker is a lookup key only. Resolve and verify the immutable digest.
-    reg = PACKAGE.removeprefix('ghcr.io/')
-    with http('https://ghcr.io/token?' + parse.urlencode(dict(service='ghcr.io',scope='repository:'+reg+':pull'))) as r: token=json.load(r)['token']
-    with http('https://ghcr.io/v2/'+reg+'/manifests/'+sha, {'Authorization':'Bearer '+token, 'Accept':'application/vnd.oci.image.index.v1+json,application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.docker.distribution.manifest.list.v2+json'}) as r:
-        digest='sha256:'+hashlib.sha256(r.read()).hexdigest()
-        if digest != r.headers['Docker-Content-Digest']: raise ImagePolicyError('registry identity mismatch')
-    image=PACKAGE+'@'+digest
-    gh('attestation','verify','oci://'+image,'--repo',REPO,'--signer-workflow',REPO+'/'+WORKFLOW,'--source-ref','refs/heads/'+BRANCH,'--source-digest',sha,'--deny-self-hosted-runners')
+    # Both clients use the same dedicated read-only registry identity. No daemon.
+    config = Path(os.environ['DOCKER_CONFIG']) / 'config.json'
+    raw = subprocess.check_output(['skopeo', 'inspect', '--raw', '--authfile',
+                                   str(config), 'docker://' + PACKAGE + ':' + sha], timeout=120)
+    image = PACKAGE + '@sha256:' + hashlib.sha256(raw).hexdigest()
+    mode = os.environ['FRONTEND192_PROVENANCE']
+    if mode == 'github':
+        branch = github('branches/' + parse.quote(BRANCH, safe=''))
+        if branch.get('protected') is not True:
+            raise ImagePolicyError('unprotected release branch; independent approval required')
+        gh('attestation','verify','oci://'+image,'--repo',REPO,'--signer-workflow',REPO+'/'+WORKFLOW,
+           '--source-ref','refs/heads/'+BRANCH,'--source-digest',sha,'--deny-self-hosted-runners')
+    elif mode == 'operator':
+        # Root-managed trust policy, separate from both GitHub and the service user.
+        statement = f'{REPO} {BRANCH} {WORKFLOW} {sha} {image} {TARGET}\n'
+        subprocess.run(['ssh-keygen','-Y','verify','-f','/etc/frontend192-release/allowed_signers',
+                        '-I','release-owner','-n','frontend192-release','-s',
+                        f'/etc/frontend192-release/approvals/{sha}.sig'],
+                       input=statement.encode(), check=True, timeout=15)
+    else:
+        raise ImagePolicyError('unknown provenance policy')
     return image
 
 
@@ -110,6 +126,24 @@ def live(sha):
             if (payload.get('valid') is not True if path=='/api/license' else payload!={'revision':sha}): raise ImagePolicyError('wrong release or license')
 
 
+def deployed(rows, title):
+    matches = [row for row in rows if row['title'] == title]
+    if not matches:
+        return False
+    if len(matches) != 1 or matches[0]['composeId'] != TARGET:
+        raise ImagePolicyError('ambiguous deployment')
+    status = matches[0]['status']
+    if status not in ('running', 'queued', 'pending', 'done'):
+        raise ImagePolicyError('deployment failed or unknown status')
+    return status == 'done'
+
+
+def sync_directory(state):
+    fd = os.open(state, os.O_DIRECTORY)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
 def once(apply, state):
     sha=revision()
     if not approved(sha):
@@ -119,24 +153,28 @@ def once(apply, state):
     if not apply: print('Verified candidate',sha,image); return
     if body==d['composeFile']: live(sha); return
     if revision()!=sha: raise ImagePolicyError('superseded before release')
+    rollback_id = hashlib.sha256(d['composeFile'].encode()).hexdigest()
+    if not (Path('/etc/frontend192-release/rollback-ready') / rollback_id).is_file():
+        raise ImagePolicyError('previous exact spec not cleared for rollback')
     # No CAS in this Dokploy version. Require one writer, including manual releases.
+    title = 'Frontend 192 '+sha+' '+str(time.time_ns())
     with (state/'pending').open('x') as f:
-        json.dump(dict(sha=sha,image=image,previous=d['composeFile']),f); f.flush(); os.fsync(f.fileno())
+        json.dump(dict(title=title,sha=sha,image=image,previous=d['composeFile']),f); f.flush(); os.fsync(f.fileno())
+    sync_directory(state)
     panel('update',composeFile=body)
     if current()['composeFile'] != body: raise ImagePolicyError('saved stack mismatch')
-    title='Frontend 192 '+sha+' '+str(time.time_ns())
     panel('deploy',title=title,freshVolumes=False)
     for _ in range(90):
         time.sleep(4)
-        rows=[r for r in panel('one')['deployments'] if r['title']==title]
-        if len(rows)==1 and rows[0]['status']=='done': break
-        if any(r['status']=='error' for r in rows): raise ImagePolicyError('deployment failed')
+        if deployed(panel('deployment.allByCompose'), title): break
     else: raise TimeoutError('deployment not confirmed')
     for _ in range(30):
         try: live(sha); break
         except (ValueError,OSError): time.sleep(3)
     else: raise ImagePolicyError('live release not confirmed')
+    if current()['composeFile'] != body: raise ImagePolicyError('saved stack changed after queue')
     (state/'pending').rename(state/('accepted-'+sha+'-'+str(time.time_ns())))
+    sync_directory(state)
     print('Accepted',sha,image)
 
 

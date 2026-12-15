@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for a tested signed 004 release
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+Unit=frontend192-release.service
+
+[Install]
+WantedBy=timers.target
