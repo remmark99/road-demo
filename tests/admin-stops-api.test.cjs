@@ -1,0 +1,88 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const { createClient } = require('@supabase/supabase-js')
+require('tsx/cjs')
+
+const fixture = [
+    { id: 17, name: null, location: null, hidden: false },
+    { id: 2, name: 'Hidden', location: [1, 2], hidden: true },
+    { id: 9, name: 'Visible', location: [2, 3], hidden: false },
+]
+
+function setup(t, { signedIn = true, role = 'admin', failAt, rows = fixture } = {}) {
+    const requests = []
+    const client = createClient('https://test.invalid', 'test-key', {
+        global: { fetch: async (input, init) => {
+            const url = new URL(input), params = url.searchParams
+            requests.push({ table: url.pathname.split('/').pop(), params, method: init.method })
+            if (requests.length === failAt) return Response.json({ message: 'read failed' }, { status: 400 })
+            if (url.pathname.endsWith('/profiles')) return Response.json(role ? [{ role }] : [])
+            const after = params.get('id')?.replace(/^gt\./, '')
+            const page = rows.filter(row => after == null || row.id > Number(after))
+                .sort((a, b) => a.id - b.id).slice(0, 2) // PostgREST cap below the requested limit
+            if (requests.length > rows.length + 2) throw Error('cursor did not advance')
+            return Response.json(page.map(({ id, name }) => ({ id, name })))
+        } },
+    })
+    t.mock.method(client.auth, 'getUser', async () => ({ data: { user: signedIn ? { id: 'self' } : null }, error: null }))
+    // Substitute only the session factory; exercise the route and real PostgREST query builder.
+    const server = require.resolve('../lib/supabase/server.ts')
+    const previous = require.cache[server]
+    require.cache[server] = { loaded: true, exports: { createClient: async () => client } }
+    t.after(() => {
+        if (previous) require.cache[server] = previous
+        else delete require.cache[server]
+    })
+    const file = require.resolve('../app/api/admin/stops/route.ts')
+    delete require.cache[file]
+    return { requests, route: require(file) }
+}
+
+for (const [label, options, status, tables] of [
+    ['no session', { signedIn: false }, 401, []],
+    ['non-admin', { role: 'viewer' }, 403, ['profiles']],
+    ['missing profile', { role: null }, 403, ['profiles']],
+    ['profile read failure', { failAt: 1 }, 503, ['profiles']],
+    ['later inventory page failure', { failAt: 3 }, 503, ['profiles', 'bus_stops', 'bus_stops']],
+]) {
+    test(`${label}: ${status} without inventory disclosure`, async t => {
+        const { route, requests } = setup(t, options)
+        const res = await route.GET()
+        assert.equal(res.status, status)
+        const body = await res.json()
+        assert.equal(typeof body.error, 'string')
+        assert.ok(!('stops' in body))
+        assert.deepEqual(requests.map(r => r.table), tables)
+    })
+}
+
+test('GET returns hidden and unlocated stops across short pages until empty', async t => {
+    const { route, requests } = setup(t)
+    const res = await route.GET()
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { stops: [
+        { id: 2, name: 'Hidden' }, { id: 9, name: 'Visible' }, { id: 17, name: null },
+    ] })
+    const [profile, ...pages] = requests
+    assert.equal(profile.table, 'profiles')
+    assert.equal(profile.params.get('id'), 'eq.self')
+    assert.equal(profile.params.get('select'), 'role')
+    assert.deepEqual(pages.map(r => r.params.get('id')), [null, 'gt.9', 'gt.17'])
+    for (const { table, method, params } of pages) {
+        assert.equal(table, 'bus_stops')
+        assert.equal(method, 'GET')
+        assert.equal(params.get('select'), 'id,name')
+        assert.equal(params.get('order'), 'id.asc')
+        assert.ok(Number(params.get('limit')) > 2)
+        assert.ok([...params.keys()].every(k => ['id', 'select', 'order', 'limit'].includes(k)))
+    }
+})
+
+test('route is GET-only and returns a private uncached empty stops array', async t => {
+    const { route } = setup(t, { rows: [] })
+    assert.deepEqual(Object.keys(route).filter(k => /^[A-Z]+$/.test(k)), ['GET'])
+    const res = await route.GET()
+    assert.equal(res.status, 200)
+    assert.match(res.headers.get('cache-control'), /private, no-store/)
+    assert.deepEqual(await res.json(), { stops: [] })
+})

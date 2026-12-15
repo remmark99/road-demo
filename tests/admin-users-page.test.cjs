@@ -8,6 +8,12 @@ const { renderToStaticMarkup } = require('react-dom/server')
 // providers, network calls or account mutations are needed for list states.
 // Walk the returned React element tree so handlers on interactive elements can
 // be invoked directly, without a browser or a DOM.
+test('admin navigation leads to stops, not camera editing', () => {
+    const html = page().render()
+    assert.match(html, />Остановки</)
+    assert.doesNotMatch(html, />Камеры</)
+})
+
 function collect(node, predicate, out = []) {
     if (node == null) return out
     if (Array.isArray(node)) { for (const child of node) collect(child, predicate, out); return out }
