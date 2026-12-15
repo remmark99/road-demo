@@ -2,11 +2,11 @@
 
 import { useState, useEffect } from "react"
 import { Navigation } from "@/components/navigation"
-import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, Camera, SlidersHorizontal, ScrollText, KeyRound, Check } from "lucide-react"
+import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, MapPin, SlidersHorizontal, ScrollText, KeyRound, Check } from "lucide-react"
 import { useModuleAccess } from "@/components/providers/module-context"
 import { createClient } from "@/lib/supabase/client"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CamerasTab } from "@/components/admin/cameras-tab"
+import { StopsTab } from "@/components/admin/stops-tab"
 import { PipelineSettingsTab } from "@/components/admin/pipeline-settings-tab"
 import { AuditLogTab } from "@/components/admin/audit-log-tab"
 
@@ -265,7 +265,7 @@ export default function AdminPage() {
                             Админ-панель
                         </h1>
                         <p className="text-muted-foreground mt-2">
-                            Управление пользователями и доступными модулями платформы
+                            Управление пользователями, остановками и доступными модулями платформы
                         </p>
                         {licenseState !== 'unknown' && (
                             <p className="text-sm text-muted-foreground mt-1">
@@ -319,9 +319,9 @@ export default function AdminPage() {
                             <Users className="h-4 w-4" />
                             Пользователи
                         </TabsTrigger>
-                        <TabsTrigger value="cameras" className="gap-2">
-                            <Camera className="h-4 w-4" />
-                            Камеры
+                        <TabsTrigger value="stops" className="gap-2">
+                            <MapPin className="h-4 w-4" />
+                            Остановки
                         </TabsTrigger>
                         <TabsTrigger value="pipeline" className="gap-2">
                             <SlidersHorizontal className="h-4 w-4" />
@@ -499,8 +499,8 @@ export default function AdminPage() {
                         </div>
                     </TabsContent>
 
-                    <TabsContent value="cameras" className="mt-6">
-                        <CamerasTab />
+                    <TabsContent value="stops" className="mt-6">
+                        <StopsTab />
                     </TabsContent>
 
                     <TabsContent value="pipeline" className="mt-6">
