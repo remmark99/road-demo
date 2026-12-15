@@ -54,17 +54,17 @@ test('notification links preserve exact interval, type, cameras, and module; dat
  assert.throws(()=>notificationPeriodBounds({from:'2026-09-23',to:'2026-09-23',start:'bad',end:'bad'}))
  assert.throws(()=>notificationPeriodBounds({from:'2026-09-23',to:'2026-09-23',start:range.from.toISOString(),end:'2026-09-24T19:00:00Z'}))
 })
-const route=load('app/api/stop-load-analytics/route.ts',{'@/lib/supabase/server':{}},{},'\nexport { buildStopDisplay, aggregateRows }')
+const data=load('lib/stop-load-analytics-data.ts',{},{},'\nexport { buildStopDisplay, aggregateRows }')
 test('pipeline stop code is never confused with the first number as database id',()=>{
  const stops=new Map([[36,{id:36,name:'ул. Терешковой',shortName:null,description:null}]])
- assert.equal(route.buildStopDisplay('36-23',stops).label,'Никольский')
+ assert.equal(data.buildStopDisplay('36-23',stops).label,'Никольский')
  stops.set(999,{id:999,name:'Никольский из справочника',shortName:'36-23',description:'в сторону центра'})
- assert.equal(route.buildStopDisplay('36-23',stops).label,'Никольский из справочника')
- assert.match(route.buildStopDisplay('36-23',stops).detail,/в сторону центра/)
+ assert.equal(data.buildStopDisplay('36-23',stops).label,'Никольский из справочника')
+ assert.match(data.buildStopDisplay('36-23',stops).detail,/в сторону центра/)
 })
 test('API retains weights for heatmap and excludes missing detections instead of counting them as zero',()=>{
  // Two valid windows (10 people x 1 sample, 0 x 9): the database has already dropped the invalid ones.
- const result=route.aggregateRows({hours:[['36-23','2026-09-22T20:00:00+00:00',10,10,10,2]],latest:[['36-23','2026-09-22T20:01:00+00:00',4]]},new Map())
+ const result=data.aggregateRows({hours:[['36-23','2026-09-22T20:00:00+00:00',10,10,10,2]],latest:[['36-23','2026-09-22T20:01:00+00:00',4]]},new Map())
  assert.equal(result.locationHours[0].avgPeople,1);assert.equal(result.locationHours[0].sampleCount,10)
  assert.equal(result.locationHours[0].hourKey,'2026-09-22T20:00:00.000Z')
  assert.equal(result.locations[0].label,'Никольский')
