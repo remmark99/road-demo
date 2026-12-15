@@ -1,0 +1,80 @@
+name: Frontend 192 signed 004
+on:
+  pull_request:
+    branches: [codex/autonomy125]
+  push:
+    branches: [codex/autonomy125]
+permissions: {}
+concurrency:
+  group: frontend192-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions: {contents: read}
+    env:
+      REVISION: ${{ github.sha }}
+      PROD: ${{ github.event_name == 'push' && vars.FRONTEND192_RELEASE == 'enabled' }}
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.FRONTEND192_BROWSER_ANON }}
+      NEXT_PUBLIC_SUPABASE_COOKIE_NAME: ${{ vars.FRONTEND192_BROWSER_COOKIE }}
+      NEXT_PUBLIC_DEFAULT_ACTIVE_MODULES: ${{ vars.FRONTEND192_DEFAULT_MODULES }}
+      NEXT_PUBLIC_MAP_TILES: ${{ vars.FRONTEND192_MAP_TILES }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: python3 -m unittest discover -s deploy -p test_release192.py
+      - name: Test and compile clean tracked tree; then boot that exact image offline
+        run: |
+          set -euo pipefail
+          if [[ "$PROD" != true ]]; then
+            export NEXT_PUBLIC_SUPABASE_ANON_KEY='eyJhbGciOiJub25lIn0.eyJyb2xlIjoiYW5vbiJ9.fixture'
+            export NEXT_PUBLIC_SUPABASE_COOKIE_NAME=fixture
+          fi
+          mkdir "$RUNNER_TEMP/context"
+          git archive "$REVISION" | tar -x -C "$RUNNER_TEMP/context"
+          cd "$RUNNER_TEMP/context"
+          docker build -f deploy/Frontend192.Dockerfile -t frontend192:checked \
+            --build-arg REVISION --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY \
+            --build-arg NEXT_PUBLIC_SUPABASE_COOKIE_NAME --build-arg NEXT_PUBLIC_MAP_TILES \
+            --build-arg NEXT_PUBLIC_DEFAULT_ACTIVE_MODULES .
+          cid=$(docker run -d --network none -e LICENSE_REQUIRE_HARDWARE_BINDING=1 frontend192:checked)
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker exec -e REVISION "$cid" node -e '
+            (async()=>{for(let i=0;i<90;i++){try{const r=await fetch("http://127.0.0.1:3000/api/map/release-"+process.env.REVISION+".json");if((await r.json()).revision===process.env.REVISION)break}catch{}if(i===89)throw Error("not ready");await new Promise(r=>setTimeout(r,1000))}
+            const r=await fetch("http://127.0.0.1:3000/api/license");if(r.status!==403||(await r.json()).valid!==false)throw Error("missing license must deny");if(!require("fs").statSync(".next/BUILD_ID").size)throw Error("missing Next build")})()'
+          if [[ "$PROD" == true ]]; then docker save frontend192:checked | gzip -1 > "$RUNNER_TEMP/image.tar.gz"; fi
+      - if: github.event_name == 'push' && vars.FRONTEND192_RELEASE == 'enabled'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend192-image-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/autonomy125' && vars.FRONTEND192_RELEASE == 'enabled'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, actions: read, packages: write, attestations: write, id-token: write}
+    env:
+      IMAGE: ghcr.io/remmark99/frontend-192-signed-004
+    steps:
+      - name: Publish only the already-tested image
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "frontend192-image-$GITHUB_RUN_ATTEMPT"
+          docker load -i image.tar.gz
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' frontend192:checked)" = "$GITHUB_SHA"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag frontend192:checked "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:$GITHUB_SHA"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          [[ "$ref" =~ ^ghcr.io/remmark99/frontend-192-signed-004@sha256:[0-9a-f]{64}$ ]]
+          printf 'digest=%s\n' "${ref##*@}" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
