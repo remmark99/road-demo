@@ -1,0 +1,96 @@
+"use client"
+
+import { useState } from 'react'
+import type { StopDirectoryEntry } from '@/lib/api/stop-activation'
+import { useStopActivation } from './use-stop-activation'
+
+const filters = { all: 'Все', active: 'Подключены', inactive: 'Отключены' } as const
+type Filter = keyof typeof filters
+
+function stopName(stop: StopDirectoryEntry) {
+    return stop.name?.trim() || `Остановка №${stop.id}`
+}
+
+export function StopsTab() {
+    const { directory, state, activeIds, quotaReached, canToggle, toggle, error, retryLoad } = useStopActivation()
+    const [search, setSearch] = useState('')
+    const [filter, setFilter] = useState<Filter>('all')
+    const query = search.trim().toLocaleLowerCase('ru')
+    const rows = directory
+        .filter(stop => filter === 'all' || activeIds.has(stop.id) === (filter === 'active'))
+        .filter(stop => stopName(stop).toLocaleLowerCase('ru').includes(query))
+        .sort((a, b) => Number(activeIds.has(b.id)) - Number(activeIds.has(a.id))
+            || stopName(a).localeCompare(stopName(b), 'ru') || a.id - b.id)
+    const counts = { all: directory.length, active: activeIds.size, inactive: directory.length - activeIds.size }
+
+    return (
+        <section aria-label="Аналитика остановок" className="space-y-4 rounded-xl border p-4 sm:p-6">
+            <h2 className="text-xl font-semibold">Аналитика остановок</h2>
+            {error && <p role="alert" className="text-destructive">{error}</p>}
+            {!state && (error ? (
+                <button type="button" onClick={retryLoad}>Повторить загрузку</button>
+            ) : (
+                <p role="status">Загрузка остановок…</p>
+            ))}
+            {state && (
+                <>
+                    <p className="text-sm text-muted-foreground">
+                        Подключено остановок: {activeIds.size} из {state.max_active_stops}
+                    </p>
+                    {state.activation.draining ? (
+                        <p role="status">Идёт отзыв доступа. Переключатели временно недоступны.</p>
+                    ) : quotaReached && (
+                        <p role="status">Квота исчерпана. Чтобы включить другую остановку, сначала отключите активную.</p>
+                    )}
+                    <input
+                        type="search"
+                        aria-label="Поиск по названию остановки"
+                        placeholder="Поиск по названию остановки"
+                        className="w-full rounded-md border bg-background px-3 py-2 sm:max-w-sm"
+                        value={search}
+                        onChange={event => setSearch(event.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-2">
+                        {(Object.keys(filters) as Filter[]).map(key => (
+                            <button
+                                key={key}
+                                type="button"
+                                aria-pressed={filter === key}
+                                onClick={() => setFilter(key)}
+                                className="rounded-md border px-3 py-1 text-sm aria-pressed:bg-secondary aria-pressed:font-semibold"
+                            >
+                                {filters[key]} ({counts[key]})
+                            </button>
+                        ))}
+                    </div>
+                    <ul className="divide-y">
+                        {rows.map(stop => {
+                            const name = stopName(stop)
+                            const connected = activeIds.has(stop.id)
+                            return (
+                                <li key={stop.id} className="flex items-center gap-3 py-3">
+                                    <span className="min-w-0 flex-1 break-words font-medium">{name}</span>
+                                    <span className="text-sm text-muted-foreground">
+                                        {connected ? 'Подключена' : 'Отключена'}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        role="switch"
+                                        aria-label={name}
+                                        aria-checked={connected}
+                                        disabled={!canToggle(stop.id)}
+                                        onClick={() => void toggle(stop.id)}
+                                        className="flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground p-1 aria-checked:justify-end aria-checked:bg-teal-600 disabled:opacity-50"
+                                    >
+                                        <span className="size-4 rounded-full bg-white" />
+                                    </button>
+                                </li>
+                            )
+                        })}
+                    </ul>
+                    {!rows.length && <p role="status">Остановки не найдены.</p>}
+                </>
+            )}
+        </section>
+    )
+}

@@ -1,3 +1,4 @@
+import type { StopActivationState } from '@/lib/api/stop-activation'
 import {quotaSnapshot} from '@/lib/live-stop-scope'
 import {createHash} from 'node:crypto'
 import {NextResponse} from 'next/server'
@@ -43,8 +44,9 @@ export async function GET(request: Request) {
         if (stop !== null && (!/^[1-9]\d*$/.test(stop) || !Number.isSafeInteger(Number(stop)))) return reply({error:'Неверный ID остановки'},400)
         const payload = validateLicense()
         if (!payload.modules.includes('stops')) return reply({state:'unavailable'},403)
+        if (payload.max_active_stops === undefined) return reply({state:'unavailable'},503)
         const activation=await quotaSnapshot(payload)
-        return stop===null ? reply({state:'scoped',enforced:true,max_active_stops:payload.max_active_stops,activation}) :
+        return stop===null ? reply({state:'scoped',enforced:true,max_active_stops:payload.max_active_stops,activation} satisfies StopActivationState) :
             reply({state:'scoped',enforced:true,outside:!activation.active_stop_ids.includes(Number(stop))})
     } catch { return reply({state:'unavailable'},503) }
 }

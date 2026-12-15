@@ -1,3 +1,4 @@
+import type { StopDirectoryEntry } from '@/lib/api/stop-activation'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 
@@ -16,14 +17,14 @@ export async function GET() {
         if (profile.error) throw profile.error
         if (profile.data?.role !== 'admin') return reply({ error: 'Нет доступа' }, 403)
 
-        const stops: { id: number; name: string | null }[] = []
+        const stops: StopDirectoryEntry[] = []
         let after: number | undefined
         for (;;) {
             let query = client.from('bus_stops').select('id,name').order('id', { ascending: true }).limit(1000)
             if (after !== undefined) query = query.gt('id', after)
             const { data, error } = await query
             if (error) throw error
-            // PostgREST can cap a page below our limit; only an empty page ends the scan.
+            // PostgREST может вернуть меньше строк, чем запрошено. Конец списка — только пустая страница.
             if (data.length === 0) return reply({ stops })
             stops.push(...data)
             after = data[data.length - 1].id

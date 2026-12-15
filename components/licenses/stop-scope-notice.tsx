@@ -4,26 +4,35 @@ import {useEffect, useState} from 'react'
 
 import type {ActivationSnapshot} from '@/lib/live-stop-scope'
 
-type Status = {state:'unavailable'} | {state:'scoped'; enforced:boolean; outside?:boolean; max_active_stops?:number; activation?:ActivationSnapshot}
+import { fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
+
+type Status = {state:'unavailable'} | (StopActivationState & {outside?:never}) |
+    {state:'scoped'; enforced:boolean; outside:boolean}
 export function useStopScope({stopId}: {stopId?:number}) {
     const [answer,setAnswer] = useState<{url:string;status:Status} | null>(null)
     const url = '/api/license/stop-scope' + (stopId === undefined ? '' : `?stop=${stopId}`)
     useEffect(()=>{
         const abort = new AbortController()
         let timer:ReturnType<typeof setTimeout>
-        // One in-flight poll. Expire on slow/error responses, including auth loss.
+        // Запросы не перекрываются; при тайм-ауте или потере доступа не показываем старое состояние.
         async function poll() {
             try {
-                const response=await fetch(url,{signal:AbortSignal.any([abort.signal,AbortSignal.timeout(4000)]),cache:'no-store'})
-                if (!response.ok) throw Error()
-                const status=await response.json()
+                const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(STOP_ACTIVATION_REFRESH_MS)])
+                let status: Status
+                if (stopId === undefined) {
+                    status = await fetchStopActivationState(signal)
+                } else {
+                    const response = await fetch(url, {signal, cache:'no-store'})
+                    if (!response.ok) throw Error()
+                    status = await response.json()
+                }
                 if (!abort.signal.aborted) setAnswer({url,status})
             } catch {if (!abort.signal.aborted) setAnswer({url,status:{state:'unavailable'}})}
-            if (!abort.signal.aborted) timer=setTimeout(poll,4000)
+            if (!abort.signal.aborted) timer=setTimeout(poll,STOP_ACTIVATION_REFRESH_MS)
         }
         void poll()
         return ()=>{abort.abort();clearTimeout(timer)}
-    },[url])
+    },[url,stopId])
     const state = answer?.url===url ? answer.status : null
     return state
 }
@@ -66,7 +75,7 @@ export function StopScopeMessage({state}: {state:Status | null}) {
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
     return <div className="text-sm" role="status">
         {state.outside && <p>Остановка вне лицензии. Доступны только инвентарные данные и история.</p>}
-        {state.max_active_stops !== undefined && state.enforced && state.activation && <QuotaEditor activation={state.activation} limit={state.max_active_stops} />}
+        {'activation' in state && state.enforced && <QuotaEditor activation={state.activation} limit={state.max_active_stops} />}
         {!state.enforced && <p>Применение этой лицензии в базе не подтверждено.</p>}
     </div>
 }

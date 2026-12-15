@@ -8,7 +8,7 @@ global.document = dom.window.document
 global.IS_REACT_ACT_ENVIRONMENT = true
 const { createRoot } = require('react-dom/client')
 require('tsx/cjs')
-const { StopsTab } = require('../components/admin/cameras-tab.tsx')
+const { StopsTab } = require('../components/admin/stops-tab.tsx')
 const inventory = '/api/admin/stops', scope = '/api/license/stop-scope'
 const stops = [{id:1,name:'Аптека'}, {id:2,name:'Центр'}, {id:3,name:'Парк'}]
 const snapshot = (ids = [2], extra = {}) => ({state:'scoped', enforced:true, max_active_stops:2,
@@ -23,12 +23,17 @@ async function mount(t, handle = () => reply(snapshot())) {
         return handle(init)
     })
     const el = document.createElement('div'), root = createRoot(el)
-    t.after(() => act(() => root.unmount()))
+    let mounted = true
+    const unmount = () => {
+        if (mounted) act(() => root.unmount())
+        mounted = false
+    }
+    t.after(unmount)
     assert.equal(typeof StopsTab, 'function', 'stops tab replaces the camera table')
     await act(async () => root.render(createElement(StopsTab)))
     const switches = () => [...el.querySelectorAll('[role=switch]')]
     const button = label => [...el.querySelectorAll('button')].find(b => b.textContent === label)
-    return {el, calls, switches, button}
+    return {el, calls, switches, button, unmount}
 }
 const click = b => act(async () => b.click())
 test('active first; counted filters and name search retain inactive inventory', async t => {
@@ -77,8 +82,12 @@ test('draining locks every switch until a subsequent GET clears it', async t => 
     let reads = 0
     const h = await mount(t, () => reply(++reads === 1 ? snapshot([], {draining:true,pending_stop_id:1}) : snapshot([1])))
     assert.match(h.el.textContent, /отзыв/); assert.ok(h.switches().every(s => s.disabled))
-    await act(async () => t.mock.timers.tick(4000))
+    await act(async () => t.mock.timers.tick(3999))
+    assert.equal(reads, 1)
+    await act(async () => t.mock.timers.tick(1))
     assert.equal(h.switches()[0].getAttribute('aria-checked'), 'true'); assert.ok(h.switches().every(s => !s.disabled))
+    await act(async () => t.mock.timers.tick(12000))
+    assert.equal(reads, 2, 'no polling once unlocked')
 })
 test('ambiguous write and failed refresh fail closed, retry reads only', async t => {
     let reads = 0
@@ -90,4 +99,46 @@ test('ambiguous write and failed refresh fail closed, retry reads only', async t
     assert.equal(h.switches().length, 0); assert.ok(h.el.querySelector('[role=alert]'))
     await click(h.button('Повторить загрузку'))
     assert.equal(h.switches().length, 3); assert.equal(h.calls.filter(c => c.method === 'PUT').length, 1)
+})
+
+test('two clicks before React renders send one write; unmount cancels it without rereading', async t => {
+    let finishWrite
+    const h = await mount(t, init => init.method === 'PUT'
+        ? new Promise(resolve => { finishWrite = resolve })
+        : reply(snapshot()))
+    const [first, second] = h.switches()
+    await act(async () => {
+        first.click()
+        second.click()
+    })
+    const writes = h.calls.filter(call => call.method === 'PUT')
+    assert.equal(writes.length, 1)
+    assert.ok(h.switches().every(button => button.disabled))
+    h.unmount()
+    assert.equal(writes[0].signal.aborted, true)
+    await act(async () => finishWrite(reply({ok: true})))
+    assert.equal(h.calls.length, 3, 'late write completion must not start a GET')
+})
+
+test('unmount aborts initial reads', async t => {
+    let finishRead
+    const h = await mount(t, () => new Promise(resolve => { finishRead = resolve }))
+    h.unmount()
+    assert.ok(h.calls.every(call => call.signal.aborted))
+    await act(async () => finishRead(reply(snapshot())))
+    assert.equal(h.calls.length, 2)
+})
+
+test('unmount aborts an in-flight poll and its late response cannot schedule another', async t => {
+    t.mock.timers.enable({apis: ['setTimeout']})
+    let finishPoll, reads = 0
+    const locked = () => reply(snapshot([], {draining: true, pending_stop_id: 1}))
+    const h = await mount(t, () => ++reads === 1 ? locked() : new Promise(resolve => { finishPoll = resolve }))
+    await act(async () => t.mock.timers.tick(4000))
+    assert.equal(reads, 2)
+    h.unmount()
+    assert.equal(h.calls.at(-1).signal.aborted, true)
+    await act(async () => finishPoll(locked()))
+    await act(async () => t.mock.timers.tick(4000))
+    assert.equal(reads, 2)
 })

@@ -1,8 +1,8 @@
-const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),ts=require('typescript')
+const test=require('node:test'),assert=require('node:assert/strict')
+require('tsx/cjs')
 const React=require('react'),{renderToStaticMarkup}=require('react-dom/server')
 test('outside warning and read-only admin list without equipment controls',()=>{
- const mod={};const code=ts.transpileModule(fs.readFileSync('components/licenses/stop-scope-notice.tsx','utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- new Function('exports','require',code)(mod,require)
+ const mod=require('../components/licenses/stop-scope-notice.tsx')
  const show=state=>renderToStaticMarkup(React.createElement(mod.StopScopeMessage,{state}))
  assert.match(show({state:'scoped',outside:true,enforced:true}),/Остановка вне лицензии/)
  assert.doesNotMatch(show({state:'scoped',outside:false,enforced:true}),/вне лицензии/)

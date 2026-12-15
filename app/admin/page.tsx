@@ -6,7 +6,7 @@ import { Shield, Plus, Edit2, Trash2, Loader2, Save, X, AlertCircle, Users, MapP
 import { useModuleAccess } from "@/components/providers/module-context"
 import { createClient } from "@/lib/supabase/client"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { StopsTab } from "@/components/admin/cameras-tab"
+import { StopsTab } from "@/components/admin/stops-tab"
 import { PipelineSettingsTab } from "@/components/admin/pipeline-settings-tab"
 import { AuditLogTab } from "@/components/admin/audit-log-tab"
 
