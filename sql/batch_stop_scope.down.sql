@@ -7,7 +7,7 @@ DO $$ BEGIN
     IF EXISTS (SELECT FROM (VALUES
         ('public.stop_activation_snapshot()'::regprocedure, '85f439057dfdf00d64545489233613a1'),
         ('public.change_stop_activation(text,bigint,integer,integer)'::regprocedure, 'b51b8917372469dda8bdfb9a16f802b0'),
-        ('public.change_stop_activation_batch(text,bigint,integer[],integer[])'::regprocedure, '784850ca9c3151bdc27ad34c4bdaa6f0')) AS expected(fn,body_hash)
+        ('public.change_stop_activation_batch(text,bigint,integer[],integer[])'::regprocedure, 'a9fb5352497e1a762b191981bcf46fcc')) AS expected(fn,body_hash)
         JOIN pg_proc ON oid=fn WHERE md5(prosrc)<>body_hash OR proowner<>current_user::regrole) THEN
         RAISE EXCEPTION 'Unexpected stop-scope function body or migration owner';
     END IF;

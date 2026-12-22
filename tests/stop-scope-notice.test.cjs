@@ -8,6 +8,6 @@ test('outside warning and read-only admin list without equipment controls',()=>{
  assert.doesNotMatch(show({state:'scoped',outside:false,enforced:true}),/вне лицензии/)
  const activation={active_stop_ids:[13],revision:1,digest:'synthetic',draining:false,pending_stop_id:null}
  const editable=show({state:'scoped',enforced:true,max_active_stops:2,activation});assert.match(editable,/1 из 2/);assert.doesNotMatch(editable,/<form/)
- const pending=show({state:'scoped',enforced:true,max_active_stops:2,activation:{...activation,draining:true,pending_stop_ids:[14,15]}});assert.match(pending,/Ожидают активации: 14, 15/);assert.doesNotMatch(pending,/<form/)
+ const pending=show({state:'scoped',enforced:true,max_active_stops:2,activation:{...activation,draining:true,pending_stop_id:14}});assert.match(pending,/Ожидают активации: 14/);assert.doesNotMatch(pending,/<form/)
  assert.match(show({state:'unavailable'}),/Не удалось/)
 })

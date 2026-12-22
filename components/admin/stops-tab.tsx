@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from 'react'
-import { pendingStopIds, type StopDirectoryEntry } from '@/lib/api/stop-activation'
+import type { StopDirectoryEntry } from '@/lib/api/stop-activation'
 import { useStopActivation } from './use-stop-activation'
 
 const filters = { all: 'Все', active: 'Подключены', inactive: 'Отключены' } as const
@@ -23,7 +23,7 @@ export function StopsTab() {
             || stopName(a).localeCompare(stopName(b), 'ru') || a.id - b.id)
     const counts = { all: directory.length, active: activeIds.size, inactive: directory.filter(stop => !activeIds.has(stop.id)).length }
 
-    const pending = state ? pendingStopIds(state.activation) : []
+    const pending = state?.activation.pending_stop_id
 
     return (
         <section aria-label="Аналитика остановок" className="space-y-4 rounded-xl border p-4 sm:p-6">
@@ -46,7 +46,7 @@ export function StopsTab() {
                     </div>
                     {saving && <p role="status">Проверяем изменения…</p>}
                     {state.activation.draining ? (
-                        <p role="status">Идёт отзыв доступа. Переключатели временно недоступны. Ожидают подключения: {pending.length ? pending.join(', ') : 'нет'}.</p>
+                        <p role="status">Идёт отзыв доступа. Переключатели временно недоступны.{pending != null && ` Ожидают подключения: ${pending}.`}</p>
                     ) : quotaReached && (
                         <p role="status">Квота исчерпана. Чтобы включить другую остановку, сначала отключите активную.</p>
                     )}
@@ -83,7 +83,7 @@ export function StopsTab() {
                                     </span>
                                     <a href={`/?stop=${stop.id}&tab=sensors`} aria-label={`${name}: на карте`}>На карте</a>
                                     <span className="text-sm text-muted-foreground">
-                                        {pending.includes(stop.id) ? 'Ожидает подключения' : selected.has(stop.id) !== connected
+                                        {pending === stop.id ? 'Ожидает подключения' : selected.has(stop.id) !== connected
                                             ? (connected ? 'К отключению' : 'К подключению') : connected ? 'Подключена' : 'Отключена'}
                                     </span>
                                     <button

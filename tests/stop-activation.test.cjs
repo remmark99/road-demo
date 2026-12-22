@@ -35,9 +35,9 @@ test('sends one batch with the displayed revision and surfaces conflicts', async
     }
 })
 
-test('reads batch pending IDs without a legacy pending_stop_id', async t => {
+test('rejects an array-only snapshot outside the six-key RPC contract', async t => {
     const {pending_stop_id, ...activation} = state.activation
     const data = {...state, activation:{...activation, draining:true, pending_stop_ids:[2,3]}}
     t.mock.method(global, 'fetch', async () => Response.json(data))
-    assert.deepEqual(await fetchStopActivationState(signal), data)
+    await assert.rejects(fetchStopActivationState(signal), /состояние остановок/)
 })

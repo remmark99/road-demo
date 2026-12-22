@@ -13,7 +13,7 @@ test('atomic batch on a disposable primary', {skip: !process.env.PG_BIN}, async 
   const clients = []
   let started = false
   try {
-    bin('initdb','-D',data,'-U','fixture_owner','-A','trust','--no-locale')
+    bin('initdb','-D',data,'-U','fixture_owner','-A','trust','--no-locale','--encoding=UTF8')
     bin('pg_ctl','-D',data,'-l',path.join(dir,'pg.log'),'-o',`-k ${dir} -c listen_addresses=''`,'-w','start'); started = true
     async function connect() {
       const c = new (require('pg').Client)({host:dir,port:5432,database:'postgres',user:'fixture_owner',ssl:false})
@@ -25,7 +25,7 @@ test('atomic batch on a disposable primary', {skip: !process.env.PG_BIN}, async 
       create table public.cameras(id integer primary key,bus_stop_id integer,module text,rtsp_url text,hls_url text,status text);
       create table public.stop_sensor_states(bus_stop_id integer); create table public.stop_controller_credentials(bus_stop_id integer);
       create table public.equipment_state(equipment_type text,equipment_id integer,bus_stop_id integer);
-      insert into bus_stops select i,i between 21 and 39,case when i=40 then '192.0.2.1' else ' ' end from generate_series(1,42)i;
+      insert into bus_stops select i,i between 21 and 39,case when i=40 then '192.0.2.1' when i=41 then chr(160) || chr(9) else ' ' end from generate_series(1,42)i;
       insert into cameras select i,42,'stops' from generate_series(1,5)i; update bus_stops set has_controller=true where id=42;`)
     await owner.query(sql('signed_stop_scope.sql'))
     const range = start => Array.from({length:20},(_,i)=>start+i)

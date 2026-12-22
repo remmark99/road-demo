@@ -2,7 +2,7 @@
 
 import {useEffect, useState} from 'react'
 
-import { pendingStopIds, fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
+import { fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
 
 type Status = {state:'unavailable'} | (StopActivationState & {outside?:never}) |
     {state:'scoped'; enforced:boolean; outside:boolean}
@@ -40,11 +40,11 @@ export function StopScopeNotice(props: {stopId?:number}) {
 }
 
 function QuotaSummary({activation,limit}:{activation:StopActivationState['activation'];limit:number}) {
-    const pending = pendingStopIds(activation)
+    const pending = activation.pending_stop_id
     return <section>
         <p>Активные остановки: {activation.active_stop_ids.length} из {limit}</p>
         <details><summary>Активные ID</summary>{activation.active_stop_ids.join(', ') || 'нет'}</details>
-        {activation.draining && <p>Идёт отзыв доступа. {pending.length > 0 && `Ожидают активации: ${pending.join(', ')}`}</p>}
+        {activation.draining && <p>Идёт отзыв доступа. {pending != null && `Ожидают активации: ${pending}`}</p>}
     </section>
 }
 

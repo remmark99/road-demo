@@ -6,12 +6,9 @@ export type StopActivationState = {
     state: 'scoped'
     enforced: true
     max_active_stops: number
-    activation: Omit<ActivationSnapshot, 'pending_stop_id' | 'pending_stop_ids'> & { pending_stop_id?: number | null; pending_stop_ids?: number[] }
+    activation: ActivationSnapshot
 }
 
-export function pendingStopIds(activation: StopActivationState['activation']) {
-    return activation.pending_stop_ids ?? (activation.pending_stop_id == null ? [] : [activation.pending_stop_id])
-}
 
 export const STOP_ACTIVATION_REFRESH_MS = 4000
 const scopeUrl = '/api/license/stop-scope'
@@ -43,9 +40,7 @@ export async function fetchStopActivationState(signal: AbortSignal): Promise<Sto
     if (data?.state !== 'scoped' || data.enforced !== true || !Number.isInteger(data.max_active_stops) ||
         !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every(Number.isSafeInteger) ||
         typeof activation.draining !== 'boolean' || typeof activation.digest !== 'string' || !activation.digest ||
-        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_ids !== undefined
-            ? Array.isArray(activation.pending_stop_ids) && activation.pending_stop_ids.every(Number.isSafeInteger)
-            : activation.pending_stop_id === null || Number.isSafeInteger(activation.pending_stop_id))) {
+        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_id === null || (activation.draining && Number.isSafeInteger(activation.pending_stop_id)))) {
         throw new Error(message)
     }
     return data

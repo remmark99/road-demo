@@ -14,11 +14,11 @@ const stops = [{id:1,name:'Аптека',address:'ул. Мира',equipped:true}
 const snapshot = (ids = [2], extra = {}) => ({state:'scoped', enforced:true, max_active_stops:2,
     activation:{digest:'signed', revision:7, active_stop_ids:ids, draining:false, pending_stop_id:null, ...extra}})
 const reply = (data, status = 200) => Response.json(data, {status})
-async function mount(t, handle = () => reply(snapshot())) {
+async function mount(t, handle = () => reply(snapshot()), directory = stops) {
     const calls = []
     t.mock.method(global, 'fetch', async (url, init = {}) => {
         calls.push({url, ...init})
-        if (url === inventory) return reply({stops})
+        if (url === inventory) return reply({stops:directory})
         assert.equal(url, scope)
         return handle(init)
     })
@@ -101,6 +101,33 @@ test('draining locks every switch until a subsequent GET clears it', async t => 
     await act(async () => t.mock.timers.tick(12000))
     assert.equal(reads, 2, 'no polling once unlocked'); assert.equal(events, 1)
 })
+test('multiple or undisclosed reservations are not reported as none', async t => {
+    const h = await mount(t, () => reply(snapshot([], {draining:true})))
+    assert.match(h.el.textContent, /отзыв/); assert.doesNotMatch(h.el.textContent, /Ожидают подключения: нет/)
+    assert.ok(h.switches().every(s => s.disabled))
+})
+
+test('a full-roster batch uses one PUT and waits for the admitted roster', async t => {
+    t.mock.timers.enable({apis:['setTimeout']})
+    const old = Array.from({length:20}, (_, i) => i + 1)
+    const next = old.map(id => id + 20)
+    const directory = [...old, ...next].map(id => ({id, name:`Stop ${id}`, address:null, equipped:true}))
+    const snapshots = [snapshot(old), snapshot([], {revision:8, draining:true}), snapshot(next, {revision:9})]
+    const h = await mount(t, init => init.method === 'PUT' ? reply({ok:true}) :
+        reply({...snapshots.shift(), max_active_stops:20}), directory)
+    for (const id of [...old, ...next]) await click(h.switches().find(s => s.getAttribute('aria-label') === `Stop ${id}`))
+    assert.match(h.el.textContent, /Добавить: 20.*Убрать: 20/)
+    assert.equal(h.calls.filter(c => c.method === 'PUT').length, 0)
+    await click(h.button('Применить'))
+    assert.ok(h.switches().every(s => s.disabled && s.getAttribute('aria-checked') === 'false'))
+    await act(async () => t.mock.timers.tick(4000))
+    const checked = h.switches().filter(s => s.getAttribute('aria-checked') === 'true')
+    assert.deepEqual(new Set(checked.map(s => s.getAttribute('aria-label'))), new Set(next.map(id => `Stop ${id}`)))
+    assert.ok(checked.every(s => !s.disabled))
+    assert.deepEqual(h.calls.filter(c => c.method === 'PUT').map(c => JSON.parse(c.body)),
+        [{digest:'signed',revision:7,remove_ids:old,add_ids:next}])
+})
+
 test('ambiguous write and failed refresh fail closed, retry reads only', async t => {
     let reads = 0
     const h = await mount(t, init => {
