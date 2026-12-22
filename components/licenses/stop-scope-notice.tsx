@@ -2,9 +2,7 @@
 
 import {useEffect, useState} from 'react'
 
-import type {ActivationSnapshot} from '@/lib/live-stop-scope'
-
-import { fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
+import { pendingStopIds, fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
 
 type Status = {state:'unavailable'} | (StopActivationState & {outside?:never}) |
     {state:'scoped'; enforced:boolean; outside:boolean}
@@ -41,32 +39,12 @@ export function StopScopeNotice(props: {stopId?:number}) {
     return <StopScopeMessage state={useStopScope(props)} />
 }
 
-function QuotaEditor({activation,limit}:{activation:ActivationSnapshot;limit:number}) {
-    const [busy,setBusy]=useState(false), [message,setMessage]=useState('')
+function QuotaSummary({activation,limit}:{activation:StopActivationState['activation'];limit:number}) {
+    const pending = pendingStopIds(activation)
     return <section>
         <p>Активные остановки: {activation.active_stop_ids.length} из {limit}</p>
         <details><summary>Активные ID</summary>{activation.active_stop_ids.join(', ') || 'нет'}</details>
-        {activation.draining ? <p>Идёт отзыв доступа. {activation.pending_stop_id!==null && `Ожидает активации: ${activation.pending_stop_id}`}</p> :
-            <form onSubmit={async event=>{
-                event.preventDefault()
-                const form=event.currentTarget, values=new FormData(form)
-                const id=(key:string)=>values.get(key) ? Number(values.get(key)) : null
-                const remove_id=id('remove'), add_id=id('add')
-                if (remove_id===add_id) {setMessage('Выберите изменение состава.');return}
-                setBusy(true)
-                try {
-                    const r=await fetch('/api/license/stop-scope',{method:'PUT',headers:{'Content-Type':'application/json'},
-                        body:JSON.stringify({remove_id,add_id,digest:activation.digest,revision:activation.revision})})
-                    if (!r.ok) throw Error()
-                    form.reset();setMessage('Изменение принято.')
-                } catch {setMessage('Не удалось применить изменение. Проверьте ID, квоту и текущий состав.')}
-                finally {setBusy(false)}
-            }}>
-                <label>Отозвать <select name="remove"><option value="">Не отзывать</option>{activation.active_stop_ids.map(id=><option key={id}>{id}</option>)}</select></label>
-                <label>Активировать ID <input type="number" min="1" max="2147483647" name="add" /></label>
-                <button disabled={busy}>Применить</button>
-            </form>}
-        <p role="status">{message}</p>
+        {activation.draining && <p>Идёт отзыв доступа. {pending.length > 0 && `Ожидают активации: ${pending.join(', ')}`}</p>}
     </section>
 }
 
@@ -75,7 +53,7 @@ export function StopScopeMessage({state}: {state:Status | null}) {
     if (state.state!=='scoped') return <p role="status">Не удалось проверить лицензию остановок.</p>
     return <div className="text-sm" role="status">
         {state.outside && <p>Остановка вне лицензии. Доступны только инвентарные данные и история.</p>}
-        {'activation' in state && state.enforced && <QuotaEditor activation={state.activation} limit={state.max_active_stops} />}
+        {'activation' in state && state.enforced && <QuotaSummary activation={state.activation} limit={state.max_active_stops} />}
         {!state.enforced && <p>Применение этой лицензии в базе не подтверждено.</p>}
     </div>
 }

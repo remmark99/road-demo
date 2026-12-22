@@ -6,7 +6,11 @@ export type StopActivationState = {
     state: 'scoped'
     enforced: true
     max_active_stops: number
-    activation: ActivationSnapshot
+    activation: Omit<ActivationSnapshot, 'pending_stop_id' | 'pending_stop_ids'> & { pending_stop_id?: number | null; pending_stop_ids?: number[] }
+}
+
+export function pendingStopIds(activation: StopActivationState['activation']) {
+    return activation.pending_stop_ids ?? (activation.pending_stop_id == null ? [] : [activation.pending_stop_id])
 }
 
 export const STOP_ACTIVATION_REFRESH_MS = 4000
@@ -26,7 +30,8 @@ export async function fetchStopDirectoryEntries(signal: AbortSignal): Promise<St
     const message = 'Не удалось загрузить список остановок.'
     const data = await readJson('/api/admin/stops', signal, message)
     if (!Array.isArray(data?.stops) || !data.stops.every((stop: StopDirectoryEntry | null) =>
-        Number.isSafeInteger(stop?.id) && (stop?.name === null || typeof stop?.name === 'string'))) throw new Error(message)
+        Number.isSafeInteger(stop?.id) && (stop?.name === null || typeof stop?.name === 'string') &&
+        (stop?.address === null || typeof stop?.address === 'string') && typeof stop?.equipped === 'boolean')) throw new Error(message)
     return data.stops
 }
 
@@ -38,20 +43,21 @@ export async function fetchStopActivationState(signal: AbortSignal): Promise<Sto
     if (data?.state !== 'scoped' || data.enforced !== true || !Number.isInteger(data.max_active_stops) ||
         !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every(Number.isSafeInteger) ||
         typeof activation.draining !== 'boolean' || typeof activation.digest !== 'string' || !activation.digest ||
-        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_id === null || Number.isSafeInteger(activation.pending_stop_id))) {
+        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_ids !== undefined
+            ? Array.isArray(activation.pending_stop_ids) && activation.pending_stop_ids.every(Number.isSafeInteger)
+            : activation.pending_stop_id === null || Number.isSafeInteger(activation.pending_stop_id))) {
         throw new Error(message)
     }
     return data
 }
 
-export async function changeStopActivation(state: StopActivationState, id: number, signal: AbortSignal): Promise<void> {
-    const { digest, revision, active_stop_ids } = state.activation
-    const remove = active_stop_ids.includes(id)
+export async function changeStopActivation(state: StopActivationState, remove_ids: number[], add_ids: number[], signal: AbortSignal): Promise<void> {
+    const { digest, revision } = state.activation
     // Отправляем показанную ревизию один раз: после конфликта состав нужно прочитать заново.
     let response: Response
     try {
         response = await fetch(scopeUrl, { method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ digest, revision, remove_id: remove ? id : null, add_id: remove ? null : id }) })
+            body: JSON.stringify({ digest, revision, remove_ids, add_ids }) })
     } catch {
         signal.throwIfAborted()
         throw new Error('Нет подтверждения изменения от сервера.')

@@ -1,113 +1,121 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-    changeStopActivation,
-    fetchStopActivationState,
-    fetchStopDirectoryEntries,
-    STOP_ACTIVATION_REFRESH_MS,
-    type StopActivationState,
-    type StopDirectoryEntry,
+    changeStopActivation, fetchStopActivationState, fetchStopDirectoryEntries,
+    STOP_ACTIVATION_REFRESH_MS, type StopActivationState, type StopDirectoryEntry,
 } from '@/lib/api/stop-activation'
 
-const refreshError = 'Не удалось проверить состояние остановок.'
-
-async function rereadActivation(signal: AbortSignal, writeError = '') {
-    try {
-        return { state: await fetchStopActivationState(signal), error: writeError }
-    } catch {
-        return { state: null, error: [writeError, refreshError].filter(Boolean).join(' ') }
-    }
+const changed = 'stop-activation-changed'
+function notifyChange() {
+    window.dispatchEvent(new window.Event(changed))
+    try { window.localStorage.setItem(changed, `${Date.now()}:${Math.random()}`) } catch { /* Storage is optional. */ }
 }
 
 export function useStopActivation() {
     const [directory, setDirectory] = useState<StopDirectoryEntry[]>([])
     const [state, setState] = useState<StopActivationState | null>(null)
+    const [draft, setDraft] = useState<Set<number> | null>(null)
     const [error, setError] = useState('')
-    const [loadAttempt, setLoadAttempt] = useState(0)
+    const [attempt, setAttempt] = useState(0)
     const [saving, setSaving] = useState(false)
-    const tabSignal = useRef<AbortSignal | null>(null)
-    const writeInFlight = useRef(false)
+    const signalRef = useRef<AbortSignal | null>(null)
+    const writing = useRef(false)
+    const wasDraining = useRef(false)
+
+    function accept(next: StopActivationState) {
+        const completed = wasDraining.current && !next.activation.draining
+        wasDraining.current = next.activation.draining
+        setState(next)
+        setDraft(null)
+        if (completed) notifyChange()
+    }
 
     useEffect(() => {
         const controller = new AbortController()
         const { signal } = controller
-        tabSignal.current = signal
-
+        signalRef.current = signal
         async function load() {
             try {
-                const [entries, activation] = await Promise.all([
-                    fetchStopDirectoryEntries(signal),
-                    fetchStopActivationState(signal),
-                ])
-                signal.throwIfAborted()
-                setDirectory(entries)
-                setState(activation)
-            } catch {
+                const [entries, next] = await Promise.all([fetchStopDirectoryEntries(signal), fetchStopActivationState(signal)])
                 if (signal.aborted) return
-                setError('Не удалось загрузить остановки и их состояние.')
+                setDirectory(entries)
+                accept(next)
+            } catch {
+                if (!signal.aborted) {
+                    setState(null)
+                    setError(msg => [msg, 'Не удалось загрузить остановки и их состояние.'].filter(Boolean).join(' '))
+                }
+            } finally {
+                if (!signal.aborted) setSaving(false)
             }
         }
-
         void load()
-        return () => {
-            tabSignal.current = null
-            controller.abort()
+        function external(event: StorageEvent) {
+            if (event.key !== changed || writing.current) return
+            setError('Состав остановок изменился в другой вкладке. Проверьте выбор заново.')
+            setSaving(true)
+            setAttempt(n => n + 1)
         }
-    }, [loadAttempt])
+        window.addEventListener('storage', external)
+        return () => {
+            window.removeEventListener('storage', external)
+            controller.abort()
+            signalRef.current = null
+        }
+    }, [attempt])
 
     useEffect(() => {
-        if (!state?.activation.draining) return
+        if (!state?.activation.draining || saving) return
         const controller = new AbortController()
-        // Окно отзыва доступа на сервере — 30 с. Пока запись заблокирована,
-        // проверяем состояние раз в 4 с, чтобы вовремя вернуть переключатели.
         const timer = setTimeout(async () => {
-            const next = await rereadActivation(controller.signal)
-            if (controller.signal.aborted) return
-            setState(next.state)
-            if (next.error) setError(next.error)
+            try {
+                const next = await fetchStopActivationState(controller.signal)
+                if (!controller.signal.aborted) accept(next)
+            } catch {
+                if (!controller.signal.aborted) {
+                    setState(null)
+                    setError('Не удалось проверить состояние остановок.')
+                }
+            }
         }, STOP_ACTIVATION_REFRESH_MS)
-        return () => {
-            clearTimeout(timer)
-            controller.abort()
-        }
-    }, [state])
+        return () => { clearTimeout(timer); controller.abort() }
+    }, [state, saving])
 
     const activeIds = new Set(state?.activation.active_stop_ids)
-    const quotaReached = state !== null && activeIds.size >= state.max_active_stops
-
-    function canToggle(id: number) {
-        return state !== null && !saving && !state.activation.draining && (!quotaReached || activeIds.has(id))
+    const selected = draft ?? activeIds
+    const remove = [...activeIds].filter(id => !selected.has(id))
+    const add = [...selected].filter(id => !activeIds.has(id))
+    const dirty = Boolean(remove.length || add.length)
+    const locked = !state || saving || state.activation.draining
+    const quotaReached = Boolean(state && selected.size >= state.max_active_stops)
+    function canToggle(stop: StopDirectoryEntry) {
+        return !locked && (selected.has(stop.id) || (!quotaReached && (stop.equipped || activeIds.has(stop.id))))
     }
-
-    async function toggle(id: number) {
-        const signal = tabSignal.current
-        if (!signal || !state || !canToggle(id) || writeInFlight.current) return
-        // Второй клик возможен до того, как React отключит кнопки.
-        writeInFlight.current = true
+    function toggle(stop: StopDirectoryEntry) {
+        if (!canToggle(stop)) return
+        setDraft(prev => {
+            const next = new Set(prev ?? activeIds)
+            if (!next.delete(stop.id) && state && next.size < state.max_active_stops) next.add(stop.id)
+            return next
+        })
+    }
+    async function apply() {
+        const signal = signalRef.current
+        if (!signal || !state || locked || !dirty || writing.current) return
+        writing.current = true
         setSaving(true)
         setError('')
         try {
-            let writeError = ''
-            try {
-                await changeStopActivation(state, id, signal)
-            } catch (cause) {
-                writeError = cause instanceof Error ? cause.message : 'Не удалось изменить состояние остановки.'
-            }
-            if (signal.aborted) return
-            // Даже без подтверждения сервер мог применить изменение. Не повторяем запись.
-            const next = await rereadActivation(signal, writeError)
-            if (signal.aborted) return
-            setState(next.state)
-            setError(next.error)
-            setSaving(false)
+            await changeStopActivation(state, remove, add, signal)
+            notifyChange()
+        } catch (cause) {
+            if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Не удалось применить изменения.')
         } finally {
-            writeInFlight.current = false
+            writing.current = false
+            // Even an unconfirmed write may have committed. Reload; never replay.
+            if (!signal.aborted) setAttempt(n => n + 1)
         }
     }
-
-    function retryLoad() {
-        setError('')
-        setLoadAttempt(attempt => attempt + 1)
-    }
-
-    return { directory, state, activeIds, quotaReached, canToggle, toggle, error, retryLoad }
+    function retryLoad() { setError(''); setAttempt(n => n + 1) }
+    return { directory: directory.filter(s => s.equipped || activeIds.has(s.id)), state, activeIds, selected,
+        remove, add, dirty, locked, saving, quotaReached, canToggle, toggle, apply, cancel: () => setDraft(null), error, retryLoad }
 }
