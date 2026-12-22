@@ -4,11 +4,7 @@ import {
     STOP_ACTIVATION_REFRESH_MS, type StopActivationState, type StopDirectoryEntry,
 } from '@/lib/api/stop-activation'
 
-const changed = 'stop-activation-changed'
-function notifyChange() {
-    window.dispatchEvent(new window.Event(changed))
-    try { window.localStorage.setItem(changed, `${Date.now()}:${Math.random()}`) } catch { /* Storage is optional. */ }
-}
+import { activationChanged, notifyStopActivationChanged } from '@/lib/stop-activation-events'
 
 export function useStopActivation() {
     const [directory, setDirectory] = useState<StopDirectoryEntry[]>([])
@@ -26,7 +22,7 @@ export function useStopActivation() {
         wasDraining.current = next.activation.draining
         setState(next)
         setDraft(null)
-        if (completed) notifyChange()
+        if (completed) notifyStopActivationChanged()
     }
 
     useEffect(() => {
@@ -50,7 +46,7 @@ export function useStopActivation() {
         }
         void load()
         function external(event: StorageEvent) {
-            if (event.key !== changed || writing.current) return
+            if (event.key !== activationChanged || writing.current) return
             setError('Состав остановок изменился в другой вкладке. Проверьте выбор заново.')
             setSaving(true)
             setAttempt(n => n + 1)
@@ -106,7 +102,7 @@ export function useStopActivation() {
         setError('')
         try {
             await changeStopActivation(state, remove, add, signal)
-            notifyChange()
+            notifyStopActivationChanged()
         } catch (cause) {
             if (!signal.aborted) setError(cause instanceof Error ? cause.message : 'Не удалось применить изменения.')
         } finally {

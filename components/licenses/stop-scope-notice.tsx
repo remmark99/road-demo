@@ -1,15 +1,19 @@
 "use client"
 
+import {onStopActivationChanged} from '@/lib/stop-activation-events'
 import {useEffect, useState} from 'react'
 
 import { fetchStopActivationState, STOP_ACTIVATION_REFRESH_MS, type StopActivationState } from '@/lib/api/stop-activation'
 
 type Status = {state:'unavailable'} | (StopActivationState & {outside?:never}) |
     {state:'scoped'; enforced:boolean; outside:boolean}
-export function useStopScope({stopId}: {stopId?:number}) {
+export function useStopScope({stopId, enabled=true}: {stopId?:number; enabled?:boolean}) {
     const [answer,setAnswer] = useState<{url:string;status:Status} | null>(null)
+    const [revision, setRevision] = useState(0)
+    useEffect(() => enabled ? onStopActivationChanged(() => { setAnswer(null); setRevision(value => value + 1) }) : undefined, [enabled])
     const url = '/api/license/stop-scope' + (stopId === undefined ? '' : `?stop=${stopId}`)
     useEffect(()=>{
+        if (!enabled) { setAnswer(null); return }
         const abort = new AbortController()
         let timer:ReturnType<typeof setTimeout>
         // Запросы не перекрываются; при тайм-ауте или потере доступа не показываем старое состояние.
@@ -30,7 +34,7 @@ export function useStopScope({stopId}: {stopId?:number}) {
         }
         void poll()
         return ()=>{abort.abort();clearTimeout(timer)}
-    },[url,stopId])
+    },[url,stopId,revision,enabled])
     const state = answer?.url===url ? answer.status : null
     return state
 }

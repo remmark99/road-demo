@@ -1,3 +1,4 @@
+import {isStopSensorsOnly} from '@/lib/access-scope'
 import {filterLiveStops, liveStopIds} from '@/lib/live-stop-scope'
 import { NextResponse } from 'next/server'
 
@@ -15,13 +16,6 @@ import { createNotificationAdminClient } from '@/lib/notifications/admin'
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
-
-// Карту опрашивают все открытые вкладки каждые несколько секунд. Один общий
-// результат на короткое окно снимает с БД повторные запросы на каждый опрос,
-// а свежесть при этом остаётся в пределах тика поллера датчиков (~2–3 с).
-const SHARED_CACHE_MS = 2000
-let sharedCache: { at: number; body: StopActivityResponse } | null = null
-let inflight: Promise<StopActivityResponse> | null = null
 
 async function freshnessMs() {
     const admin = createNotificationAdminClient()
@@ -64,8 +58,7 @@ async function loadBusStops(supabase: Awaited<ReturnType<typeof createClient>>):
     throw new Error('Controller heartbeat unavailable')
 }
 
-async function buildBody(): Promise<StopActivityResponse> {
-    const supabase = await createClient()
+async function buildBody(supabase: Awaited<ReturnType<typeof createClient>>, sensorsOnly: boolean): Promise<StopActivityResponse> {
     const windowMs = await freshnessMs()
 
     const [busStops, sensorStates, cameras, equipment, outages, binEpisodes] = await Promise.all([
@@ -74,12 +67,12 @@ async function buildBody(): Promise<StopActivityResponse> {
             .from('stop_sensor_states')
             .select('bus_stop_id,element,category,alarm,updated_at')
             .limit(10000),
-        createNotificationAdminClient().from('cameras').select('camera_index,bus_stop_id,status').eq('module','stops').limit(10000),
+        sensorsOnly ? {data:[],error:null} : createNotificationAdminClient().from('cameras').select('camera_index,bus_stop_id,status,last_seen_at').eq('module','stops').limit(10000),
         // Тот же статус, что на вкладке «Оборудование».
         supabase.from('equipment_state').select('equipment_type,equipment_id,status').limit(10000),
         supabase.from('equipment_outages').select('equipment_id').eq('equipment_type', 'controller').is('ended_at', null).limit(10000),
         // Открытые эпизоды переполнения урн: переполненная урна — инцидент остановки.
-        supabase.from('alerts').select('camera_index').eq('alert_type', 'bin_full')
+        sensorsOnly ? {data:[],error:null} : supabase.from('alerts').select('camera_index').eq('alert_type', 'bin_full')
             .eq('metadata->bin_episode->>status', 'open').limit(10000),
     ])
 
@@ -109,16 +102,23 @@ export async function GET() {
     if (!user) return jsonError('Требуется авторизация', 401)
 
     try {
+        const db = await createClient()
+        const profile = await db.from('profiles').select('modules').eq('id',user.id).single()
+        if (profile.error || !profile.data?.modules?.includes('stops')) return jsonError('Нет доступа',403)
+        const sensorsOnly = isStopSensorsOnly(user)
+        const body = await buildBody(db, sensorsOnly)
+        // Recheck after reading equipment, including on a warm browser refresh.
         const ids = await liveStopIds()
-        let body = sharedCache && Date.now() - sharedCache.at < SHARED_CACHE_MS ? sharedCache.body : null
-        if (!body) {
-            inflight ??= buildBody().then(value => {
-                sharedCache = {at:Date.now(),body:value}
-                return value
-            }).finally(() => { inflight = null })
-            body = await inflight
+        const visible = Object.entries(body.stops).filter(([, row]) => !sensorsOnly || row.has_controller)
+        const outside = visible.filter(([id]) => !ids.has(Number(id))).map(([id]) => Number(id))
+        const stops = filterLiveStops(Object.fromEntries(visible),ids)
+        if (sensorsOnly) for (const row of Object.values(stops)) {
+            row.total_camera_count = row.online_camera_count = 0
+            row.bin_full = row.cameras_online = false
+            row.incident = row.glass_incident
+            if (row.sensors_online) row.activity_status = 'active'
         }
-        return NextResponse.json({...body, stops:filterLiveStops(body.stops,ids)}, {headers:{'Cache-Control':'no-store'}})
+        return NextResponse.json({...body, stops, outside}, {headers:{'Cache-Control':'no-store'}})
     } catch (error) {
         console.error('Stop activity unavailable:', error)
         return jsonError('Статус оборудования временно недоступен', 503)

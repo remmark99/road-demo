@@ -2,11 +2,12 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), path = require('node:path'), ts = require('typescript')
 
-function route({ ttl = 123, error = null, ids=new Set(), rows={}, authenticated = true } = {}) {
+function route({ ttl = 123, error = null, ids=new Set(), rows={}, authenticated = true, modules = ['stops'], sensorsOnly = false } = {}) {
     const queries = []
     const admin = { from(table) {
         queries.push(table)
         const q = { select() { return q }, eq() { return q }, not(col,op,val) { assert.deepEqual([table,col,op,val],['bus_stop_merge','map_hidden_reason','is',null]); return q }, is() { return q }, order() { return q }, limit() { return q },
+            async single() { return { data: { modules } } },
             async maybeSingle() { return { data: ttl === null ? null : { applied: { equipment_stale_sec: ttl } }, error } },
             then(resolve) { return Promise.resolve({ data: rows[table] || [], error: null }).then(resolve) } }
         return q
@@ -17,6 +18,7 @@ function route({ ttl = 123, error = null, ids=new Set(), rows={}, authenticated 
     const module = { exports: {} }
     new Function('require', 'module', 'exports', code)((id) => {
         if (id === '@/lib/live-stop-scope') return { liveStopIds: async () => ids, filterLiveStops: (stops,scope) => Object.fromEntries(Object.entries(stops).filter(([k])=>scope.has(+k))) }
+        if (id === '@/lib/access-scope') return { isStopSensorsOnly: () => sensorsOnly }
         if (id === 'next/server') return { NextResponse: { json: (body, options = {}) => ({ status: 200, body, ...options }) } }
         if (id === '@/lib/notifications/http') return { getAuthenticatedUser: async () => authenticated ? { id: 'test' } : null, jsonError: (message, status) => ({ status, message }) }
         if (id === '@/lib/notifications/admin') return { createNotificationAdminClient: () => admin }
@@ -51,6 +53,14 @@ test('API rejects unauthenticated request before querying configuration', async 
     assert.deepEqual(queries, [])
 })
 
+test('denies missing stops module; contractor sees only controller status', async () => {
+ assert.equal((await route({modules:[]}).GET()).status,403)
+ const rows={bus_stops:[{id:1,has_controller:true,sensors_online:true,glass_incident:false,bin_full:true,total_camera_count:4},{id:2}]}
+ const {body}=await route({rows,ids:new Set([1,2]),sensorsOnly:true}).GET()
+ assert.deepEqual(Object.keys(body.stops),['1'])
+ assert.equal(body.stops['1'].total_camera_count,0)
+ assert.equal(body.stops['1'].bin_full,false)
+})
 test('merged stops hidden before entitlement; cached body rechecks signed scope', async () => {
  const ids=new Set([1,2,3]); const {GET}=route({ids, rows:{bus_stops:[{id:1},{id:2},{id:3}],bus_stop_merge:[{bus_stop_id:2}]}});
  assert.deepEqual(Object.keys((await GET()).body.stops),['1','3']);ids.delete(1);assert.deepEqual(Object.keys((await GET()).body.stops),['3']);
