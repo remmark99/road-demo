@@ -65,7 +65,9 @@ test('draft swaps at quota; cancel sends nothing, apply sends one diff then rere
     await click(h.button('Отменить')); assert.ok(h.button('Применить').disabled)
     await click(byName('Центр')); await click(byName('Аптека'))
     let events = 0
-    window.addEventListener('stop-activation-changed', () => events++, {once:true})
+    const countEvent = () => events++
+    window.addEventListener('stop-activation-changed', countEvent)
+    t.after(() => window.removeEventListener('stop-activation-changed', countEvent))
     await click(h.button('Применить'))
     const writes = h.calls.filter(c => c.method === 'PUT')
     assert.equal(writes.length, 1)
@@ -91,7 +93,9 @@ test('draining locks every switch until a subsequent GET clears it', async t => 
     let reads = 0
     const h = await mount(t, () => reply(++reads === 1 ? snapshot([], {draining:true,pending_stop_id:1}) : snapshot([1])))
     let events = 0
-    window.addEventListener('stop-activation-changed', () => events++, {once:true})
+    const countEvent = () => events++
+    window.addEventListener('stop-activation-changed', countEvent)
+    t.after(() => window.removeEventListener('stop-activation-changed', countEvent))
     assert.match(h.el.textContent, /Ожидают подключения: 1/)
     assert.match(h.el.textContent, /отзыв/); assert.ok(h.switches().every(s => s.disabled))
     await act(async () => t.mock.timers.tick(3999))
