@@ -19,15 +19,28 @@ export async function PUT(request:Request) {
         const payload=validateLicense()
         if (payload.max_active_stops === undefined || !payload.modules.includes('stops')) return reply({error:'Нет квоты'},403)
         const body=await request.json().catch(()=>null)
-        const id=(v:unknown)=>v===null || (typeof v==='number' && Number.isInteger(v) && v>0 && v<=2147483647)
-        if (!body || Object.keys(body).some(k=>!['digest','revision','remove_id','add_id'].includes(k)) ||
-            !id(body.add_id) || !id(body.remove_id) || body.add_id===body.remove_id ||
-            !Number.isSafeInteger(body.revision) || body.revision<1) return reply({error:'Неверный запрос'},400)
+        const invalid=()=>reply({error:'Неверный запрос'},400)
+        if (!body || typeof body!=='object' || Array.isArray(body) ||
+            !Number.isSafeInteger(body.revision) || body.revision<1) return invalid()
+        const batch='remove_ids' in body || 'add_ids' in body
+        const keys=batch?['digest','revision','remove_ids','add_ids']:['digest','revision','remove_id','add_id']
+        if (Object.keys(body).some(k=>!keys.includes(k))) return invalid()
+        const id=(v:unknown)=>typeof v==='number' && Number.isInteger(v) && v>0 && v<=2147483647
+        if (batch) {
+            const {remove_ids,add_ids}=body
+            if (!Array.isArray(remove_ids) || !Array.isArray(add_ids) || !remove_ids.every(id) || !add_ids.every(id)) return invalid()
+            const size=remove_ids.length+add_ids.length
+            if (!size || new Set([...remove_ids,...add_ids]).size!==size) return invalid()
+        } else if ((body.add_id!==null && !id(body.add_id)) || (body.remove_id!==null && !id(body.remove_id)) || body.add_id===body.remove_id) {
+            return invalid()
+        }
         const digest=createHash('sha256').update(canonicalJson(payload)).digest('hex')
         if (body.digest!==digest) return reply({error:'Лицензия изменилась'},409)
-        const result=await createNotificationAdminClient().rpc('change_stop_activation',{
-            expected_digest:digest,expected_revision:body.revision,remove_id:body.remove_id,add_id:body.add_id,
-        })
+        const expected={expected_digest:digest,expected_revision:body.revision}
+        const service=createNotificationAdminClient()
+        const result=batch
+            ? await service.rpc('change_stop_activation_batch',{...expected,remove_ids:body.remove_ids,add_ids:body.add_ids})
+            : await service.rpc('change_stop_activation',{...expected,remove_id:body.remove_id,add_id:body.add_id})
         if (result.error) return reply({error:'Изменение не применено. Проверьте квоту, ID и текущий состав.'},result.error.code==='P0001'?409:503)
         return reply({ok:true})
     } catch {return reply({error:'Квота недоступна'},503)}
