@@ -1,7 +1,7 @@
 import type { ActivationSnapshot } from '@/lib/live-stop-scope'
 import type { BusStopProperties } from './bus-stops'
 
-export type StopDirectoryEntry = Pick<BusStopProperties, 'id' | 'name'>
+export type StopDirectoryEntry = Pick<BusStopProperties, 'id' | 'name' | 'address'> & { equipped: boolean }
 export type StopActivationState = {
     state: 'scoped'
     enforced: true
