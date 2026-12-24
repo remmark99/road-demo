@@ -312,7 +312,15 @@ BEGIN
             WHEN event_source = 'alerts' THEN COALESCE(event_row ->> 'timestamp', event_row ->> 'created_at')
             ELSE event_row ->> 'created_at'
         END,
-        'clip_path', event_row -> 'clip_path'
+        'clip_path', event_row -> 'clip_path',
+        'camera_index', CASE
+            WHEN event_source = 'alerts' THEN event_row -> 'camera_index'
+            ELSE NULL
+        END,
+        'bus_stop_id', CASE
+            WHEN event_source = 'controller_alerts' THEN event_row -> 'bus_stop_id'
+            ELSE NULL
+        END
     );
 
     INSERT INTO public.notification_deliveries (
