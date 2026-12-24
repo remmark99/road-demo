@@ -1897,8 +1897,12 @@ function getControllerAlertStopDisplay(alert: ControllerAlert, places: CameraPla
 }
 
 function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops, onSelectedStopsChange: setSelectedStops }: { stopPlaces: CameraPlace[]; period: NotificationPeriod; onPeriodChange: (value: NotificationPeriod) => void; selectedStops: number[]; onSelectedStopsChange: (value: number[]) => void }) {
+  const searchParams = useSearchParams()
   const [selectedCategories, setSelectedCategories] = useState<string[]>([])
-  const [feedKind, setFeedKind] = useState<FeedKind>('events')
+  const [feedKind, setFeedKind] = useState<FeedKind>(() => {
+    const kind = searchParams.get("kind")
+    return kind === "all" || kind === "events" || kind === "equipment" ? kind : "events"
+  })
   const [stopSearch, setStopSearch] = useState('')
   const effectiveStops = useMemo(() => filteredCameraIndexes(stopPlaces, stopSearch, selectedStops), [stopPlaces, stopSearch, selectedStops])
   const kindFilter = useMemo(
@@ -2340,12 +2344,16 @@ function NotificationsContent() {
   const [cameras, setCameras] = useState<Camera[]>([])
   const [stops, setStops] = useState<BusStopProperties[]>([])
   const [period, setPeriod] = useState<NotificationPeriod>(() => ({ from: searchParams.get('from') || '', to: searchParams.get('to') || '', ...(searchParams.get('start') ? {start: searchParams.get('start')!, end: searchParams.get('end') || ''} : {}) }))
-  const [tab, setTab] = useState('camera')
+  const [tab, setTab] = useState(() => (searchParams.get('tab') === 'controller' ? 'controller' : 'camera'))
   const places = useMemo(() => buildCameraPlaces(cameras, stops), [cameras, stops])
   // Выбор остановки общий для «Камер» и «Датчиков»: вкладки пересоздаются при переключении и свой выбор не хранят.
   const [selectedCameras, setSelectedCameras] = useState<number[]>(() => getQueryNumberValues(searchParams, ["camera", "cameras"]))
   // null — остановки следуют за выбранными камерами; иначе их выбрали на вкладке датчиков.
-  const [stopSelection, setStopSelection] = useState<number[] | null>(null)
+  const [stopSelection, setStopSelection] = useState<number[] | null>(() => {
+    if (searchParams.get('tab') !== 'controller') return null
+    const stopsFromQuery = getQueryNumberValues(searchParams, ["stop", "stops"])
+    return stopsFromQuery.length > 0 ? stopsFromQuery : null
+  })
   const selectedStops = useMemo(() => stopSelection ?? stopsOfCameras(places, selectedCameras), [stopSelection, places, selectedCameras])
   const selectCameras = (value: number[]) => { setSelectedCameras(value); setStopSelection(null) }
   const selectStops = (value: number[]) => { setStopSelection(value); setSelectedCameras(camerasOfStops(places, value)) }
