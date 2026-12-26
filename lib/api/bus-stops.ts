@@ -24,6 +24,7 @@ export interface BusStopSensorData {
     is_online: boolean
     /** Совместимость: работает ровно один из двух источников. */
     is_partly_equipped: boolean
+    last_data_at?: string | null
     last_ping_at?: string | null
     last_sensor_at?: string | null
     temperature_in?: number
@@ -78,9 +79,10 @@ const UNKNOWN_SENSOR_DATA: BusStopSensorData = {
 
 
 
-export function toSensorData(entry: StopActivityEntry | undefined, fallback?: BusStopSensorData): BusStopSensorData {
-    if (!entry) return {
+export function toSensorData(entry: StopActivityEntry | undefined, fallback?: BusStopSensorData, outside = false): BusStopSensorData {
+    if (outside || !entry) return {
         ...UNKNOWN_SENSOR_DATA,
+        activity_status: outside ? 'outside' : 'unknown',
         has_controller: fallback?.has_controller ?? false,
         has_equipment: fallback?.has_equipment ?? false,
         total_camera_count: fallback?.total_camera_count ?? 0,
@@ -101,6 +103,7 @@ export function toSensorData(entry: StopActivityEntry | undefined, fallback?: Bu
         has_equipment: entry.has_equipment,
         is_online: status === 'active' || status === 'partial',
         is_partly_equipped: status === 'partial',
+        last_data_at: entry.last_data_at,
         last_ping_at: entry.last_ping_at,
         last_sensor_at: entry.last_sensor_at,
         incident: entry.incident,
@@ -122,7 +125,7 @@ export function toSensorsOnlyStops(geoJSON: BusStopsGeoJSON): BusStopsGeoJSON {
             .filter(feature => feature.properties.sensor_data?.has_controller === true)
             .map(feature => {
                 const sd = feature.properties.sensor_data!
-                const status = sd.activity_status === 'unknown' || sd.sensors_history_known === false ? 'unknown' : sd.sensors_online ? 'active' : 'inactive'
+                const status = sd.activity_status === 'outside' || sd.activity_status === 'waiting' ? sd.activity_status : sd.activity_status === 'unknown' || sd.sensors_history_known === false ? 'unknown' : sd.sensors_online ? 'active' : 'inactive'
                 return {
                     ...feature,
                     properties: {
@@ -137,7 +140,7 @@ export function toSensorsOnlyStops(geoJSON: BusStopsGeoJSON): BusStopsGeoJSON {
                             is_online: status === 'active',
                             is_partly_equipped: false,
                             // Урну видят камеры: в режиме «только датчики» инцидент — только стекло.
-                            incident: sd.glass_incident ?? sd.incident,
+                            incident: sd.glass_incident ?? false,
                             bin_full: false,
                             sensors_only: true,
                         },
@@ -155,7 +158,7 @@ export const STOP_STATUS_REFRESH_MS = 60_000
  * activity status computed from `stop_sensor_states` / `bus_stops.controller_status`
  * and the cameras bound to each stop. No mock data is injected.
  */
-export async function fetchBusStopsGeoJSON(): Promise<BusStopsGeoJSON> {
+export async function fetchBusStopsGeoJSON(force = false): Promise<BusStopsGeoJSON> {
     try {
         const [geoJSON, activity] = await Promise.all([
             sessionRequest('stop-geometry',60_000,async () => {
@@ -163,16 +166,17 @@ export async function fetchBusStopsGeoJSON(): Promise<BusStopsGeoJSON> {
                 if(!res.ok)throw new Error(`Failed to fetch bus stops: ${res.status}`)
                 return res.json() as Promise<BusStopsGeoJSON>
             }),
-            fetchStopActivity(),
+            fetchStopActivity(force),
         ])
 
+        const outside = new Set(activity.outside)
         return {
             ...geoJSON,
             features: geoJSON.features.map((feature) => ({
                 ...feature,
                 properties: {
                     ...feature.properties,
-                    sensor_data: toSensorData(activity.stops[String(feature.properties.id)], feature.properties.sensor_data),
+                    sensor_data: toSensorData(activity.stops[String(feature.properties.id)], feature.properties.sensor_data, outside.has(feature.properties.id)),
                 },
             })),
         }

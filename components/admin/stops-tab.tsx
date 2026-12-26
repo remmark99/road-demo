@@ -12,16 +12,18 @@ function stopName(stop: StopDirectoryEntry) {
 }
 
 export function StopsTab() {
-    const { directory, state, activeIds, quotaReached, canToggle, toggle, error, retryLoad } = useStopActivation()
+    const { directory, state, activeIds, selected, add, remove, dirty, locked, saving, apply, cancel, quotaReached, canToggle, toggle, error, retryLoad } = useStopActivation()
     const [search, setSearch] = useState('')
     const [filter, setFilter] = useState<Filter>('all')
     const query = search.trim().toLocaleLowerCase('ru')
     const rows = directory
         .filter(stop => filter === 'all' || activeIds.has(stop.id) === (filter === 'active'))
-        .filter(stop => stopName(stop).toLocaleLowerCase('ru').includes(query))
+        .filter(stop => [stopName(stop), stop.address, String(stop.id)].some(value => value?.toLocaleLowerCase('ru').includes(query)))
         .sort((a, b) => Number(activeIds.has(b.id)) - Number(activeIds.has(a.id))
             || stopName(a).localeCompare(stopName(b), 'ru') || a.id - b.id)
-    const counts = { all: directory.length, active: activeIds.size, inactive: directory.length - activeIds.size }
+    const counts = { all: directory.length, active: activeIds.size, inactive: directory.filter(stop => !activeIds.has(stop.id)).length }
+
+    const pending = state?.activation.pending_stop_id
 
     return (
         <section aria-label="Аналитика остановок" className="space-y-4 rounded-xl border p-4 sm:p-6">
@@ -37,15 +39,21 @@ export function StopsTab() {
                     <p className="text-sm text-muted-foreground">
                         Подключено остановок: {activeIds.size} из {state.max_active_stops}
                     </p>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <p aria-live="polite">После применения: {selected.size} из {state.max_active_stops}. Добавить: {add.length} · Убрать: {remove.length}</p>
+                        <button type="button" disabled={!dirty || locked} onClick={apply}>Применить</button>
+                        <button type="button" disabled={!dirty || locked} onClick={cancel}>Отменить</button>
+                    </div>
+                    {saving && <p role="status">Проверяем изменения…</p>}
                     {state.activation.draining ? (
-                        <p role="status">Идёт отзыв доступа. Переключатели временно недоступны.</p>
+                        <p role="status">Идёт отзыв доступа. Переключатели временно недоступны.{pending != null && ` Ожидают подключения: ${pending}.`}</p>
                     ) : quotaReached && (
                         <p role="status">Квота исчерпана. Чтобы включить другую остановку, сначала отключите активную.</p>
                     )}
                     <input
                         type="search"
-                        aria-label="Поиск по названию остановки"
-                        placeholder="Поиск по названию остановки"
+                        aria-label="Поиск по названию, адресу или номеру"
+                        placeholder="Поиск по названию, адресу или номеру"
                         className="w-full rounded-md border bg-background px-3 py-2 sm:max-w-sm"
                         value={search}
                         onChange={event => setSearch(event.target.value)}
@@ -69,17 +77,22 @@ export function StopsTab() {
                             const connected = activeIds.has(stop.id)
                             return (
                                 <li key={stop.id} className="flex items-center gap-3 py-3">
-                                    <span className="min-w-0 flex-1 break-words font-medium">{name}</span>
+                                    <span className="min-w-0 flex-1 break-words font-medium">{name}
+                                        {stop.address && <small className="block">{stop.address}</small>}
+                                        {!stop.equipped && <small className="block">Без контроллера · только отключение</small>}
+                                    </span>
+                                    <a href={`/?stop=${stop.id}&tab=sensors`} aria-label={`${name}: на карте`}>На карте</a>
                                     <span className="text-sm text-muted-foreground">
-                                        {connected ? 'Подключена' : 'Отключена'}
+                                        {pending === stop.id ? 'Ожидает подключения' : selected.has(stop.id) !== connected
+                                            ? (connected ? 'К отключению' : 'К подключению') : connected ? 'Подключена' : 'Отключена'}
                                     </span>
                                     <button
                                         type="button"
                                         role="switch"
                                         aria-label={name}
-                                        aria-checked={connected}
-                                        disabled={!canToggle(stop.id)}
-                                        onClick={() => void toggle(stop.id)}
+                                        aria-checked={selected.has(stop.id)}
+                                        disabled={!canToggle(stop)}
+                                        onClick={() => toggle(stop)}
                                         className="flex h-6 w-11 shrink-0 items-center rounded-full bg-muted-foreground p-1 aria-checked:justify-end aria-checked:bg-teal-600 disabled:opacity-50"
                                     >
                                         <span className="size-4 rounded-full bg-white" />

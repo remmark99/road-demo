@@ -12,7 +12,7 @@ test('map history captures membership changes, ignores outages and restricts acc
             CREATE TABLE profiles(id uuid PRIMARY KEY, role text, modules text[]);
             GRANT SELECT ON profiles TO authenticated;
             GRANT USAGE ON SCHEMA auth TO authenticated;
-            CREATE TABLE bus_stops(id int PRIMARY KEY, geom text, controller_status text, ip_address text);
+            CREATE TABLE bus_stops(id int PRIMARY KEY, geom text, controller_status text, ip_address text, has_controller boolean NOT NULL DEFAULT false);
             CREATE TABLE cameras(camera_index int PRIMARY KEY, module text, bus_stop_id int, lat double precision, lng double precision, status text);
             -- Only the PostGIS predicate is stubbed: this test exercises the real triggers and RLS.
             CREATE FUNCTION public.ST_GeometryType(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;

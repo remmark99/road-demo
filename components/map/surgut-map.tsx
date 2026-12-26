@@ -17,8 +17,9 @@ import maplibregl from "maplibre-gl"
 import "maplibre-gl/dist/maplibre-gl.css"
 import { fetchCameras } from "@/lib/api/cameras"
 import { fetchRoadsGeoJSON, HIGHWAY_CONFIG, type RoadsGeoJSON } from "@/lib/api/roads"
-import { fetchBusStopsGeoJSON, STOP_STATUS_REFRESH_MS, toSensorsOnlyStops, type BusStopProperties, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
-import { ACTIVITY_STATUS_LABELS, type StopActivityStatus } from "@/lib/api/stop-activity"
+import { watchStopMap } from "@/lib/api/watch-stop-map"
+import { toSensorsOnlyStops, type BusStopProperties, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
+import { mapStopPresentation } from "@/lib/map-stop-presentation"
 import { fetchBusStopHeatmapData, fetchBusStopOccupancyHeatmapData } from "@/lib/api/bus-stop-heatmap"
 import { buildStopHeatmapLayer } from "@/lib/map-stop-heatmap-layer"
 import { useStopHeatmap, type HeatmapRequest } from "@/lib/hooks/use-stop-heatmap"
@@ -252,6 +253,7 @@ function formatMeasure(value: number | null | undefined, unit: string) {
 /** Карточка остановки: состояние на момент слайдера (или сейчас). Без onDetails — подсказка при наведении, без кнопки. */
 function pinnedStopContent(properties: BusStopProperties, condition: StopCondition | null, at: number, historical: boolean, onDetails?: () => void): HTMLElement {
   const data = properties.sensor_data
+  const display = mapStopPresentation(data)
   const sensors = !data?.has_controller ? "не установлены" : data.sensors_history_known === false ? "нет истории" : data.sensors_online ? "в сети" : "не в сети"
   const cameraTotal = data?.total_camera_count ?? 0
   const cameras = cameraTotal === 0 ? "нет" : data?.cameras_history_known === false ? "нет истории" : `${data?.online_camera_count ?? 0} из ${cameraTotal} в сети`
@@ -269,10 +271,12 @@ function pinnedStopContent(properties: BusStopProperties, condition: StopConditi
         <span>Температура</span><b>${formatMeasure(condition.temperature, "°C")}</b>
         <span>Влажность</span><b>${formatMeasure(condition.humidity, "%")}</b>
       </div>` : ""}
-    <div class="pinned-stop-grid${condition ? "" : " map-popup-divider"}">
-      <span>Камеры</span><b>${escapeHtml(cameras)}</b>
+    <div>${escapeHtml(display.label)}</div>
+    ${historical ? "" : `<div>Последний замер: ${escapeHtml(display.timestamp)}</div>`}
+    ${display.unavailable ? "" : `<div class="pinned-stop-grid${condition ? "" : " map-popup-divider"}">
+      ${data?.sensors_only ? "" : `<span>Камеры</span><b>${escapeHtml(cameras)}</b>`}
       <span>Датчики</span><b>${escapeHtml(sensors)}</b>
-    </div>
+    </div>`}
     ${onDetails ? `<button type="button" class="pinned-stop-details">Подробнее</button>` : ""}`
   if (onDetails) root.querySelector("button")?.addEventListener("click", onDetails)
   return root
@@ -312,6 +316,13 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   const [liveBusStopsData, setBusStopsData] = useState<BusStopsGeoJSON | null>(null)
   const cameras = useMemo(() => historicalCameras(liveCameras, historySnapshot), [liveCameras, historySnapshot])
   const busStopsData = useMemo(() => historicalStops(liveBusStopsData, cameras, historySnapshot), [liveBusStopsData, cameras, historySnapshot])
+  const currentStops = useMemo(() => new Map(busStopsData?.features.map(f => [f.properties.id, f.properties])), [busStopsData])
+  const selectedStop = !modulesLoading && hasModule('stops') && selectedBusStop ? currentStops.get(selectedBusStop.id) : undefined
+  const currentCluster = useMemo(() => {
+    if (!stopCluster || modulesLoading || !hasModule('stops')) return null
+    const stops = stopCluster.stops.flatMap(stop => currentStops.get(stop.id) ?? [])
+    return stops.length ? {...stopCluster, stops} : null
+  }, [stopCluster, modulesLoading, hasModule, currentStops])
   useEffect(() => { setSelectedBusStop(null); setSelectedCamera(null) }, [historySnapshot])
   const [parksData, setParksData] = useState<any>(null)
   const [anchorsData, setAnchorsData] = useState<AnchorsGeoJSON | null>(null)
@@ -580,13 +591,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
         // Слой «Состояние остановок»: белая точка с цветным кольцом и свечением,
         // чтобы его цвета не путались со статусом связи (тот же зелёный/жёлтый/красный).
         ["has", "condition_color"], "#ffffff",
-        ["==", ["has", "has_equipment"], false], "#3b82f6",
-        ["==", ["get", "has_equipment"], false], "#3b82f6",
-        ["==", ["get", "incident"], true], "#ef4444",
-        ["==", ["get", "activity_status"], "unknown"], "#a78bfa",
-        ["==", ["get", "activity_status"], "active"], "#22c55e",
-        ["==", ["get", "activity_status"], "partial"], "#eab308",
-        "#9ca3af"
+        ["coalesce", ["get", "status_color"], "#a78bfa"]
       ] as any,
       "circle-stroke-width": ["case", ["has", "condition_color"], 4, 2] as any,
       "circle-stroke-color": ["case", ["has", "condition_color"], ["get", "condition_color"], "#ffffff"] as any,
@@ -770,17 +775,19 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
               popup.setLngLat((e as unknown as { lngLat: any }).lngLat).setDOMContent(conditionCard).addTo(map.current!)
               return
             }
+            const display = mapStopPresentation(props)
             popup.setMaxWidth("240px").removeClassName("stop-condition-hover")
             popup
               .setLngLat((e as unknown as { lngLat: any }).lngLat)
               .setHTML(
                 `<div class="p-2 text-sm">
-                <div class="font-semibold flex items-center gap-1.5 mb-1 ${props.has_equipment === false ? 'text-[#3b82f6]' : props.incident ? 'text-red-500' : props.activity_status === 'active' ? 'text-green-500' : props.activity_status === 'partial' ? 'text-yellow-500' : 'text-gray-400'}">
+                <div class="font-semibold flex items-center gap-1.5 mb-1" style="color:${display.color}">
                   <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6v6"/><path d="M15 6v6"/><path d="M2 12h19.6"/><path d="M18 18h3s.5-1.7.8-2.8c.1-.4.2-.8.2-1.2 0-.4-.1-.8-.2-1.2l-1.4-5C20.1 6.8 19.1 6 18 6H4a2 2 0 0 0-2 2v10h3"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
-                  ${props.name || 'Остановка'}
+                  ${escapeHtml(props.name || 'Остановка')}
                 </div>
-                ${props.address ? `<div class="text-muted-foreground text-xs">${props.address}</div>` : ''}
-                <div class="text-muted-foreground text-xs mt-1">${props.activity_status === 'unknown' ? 'Нет данных' : props.has_equipment === false ? 'Без оборудования' : props.sensors_only ? (props.sensors_history_known === false ? 'Нет истории датчиков' : props.sensors_online ? 'Датчики в сети' : 'Датчики не в сети') : `${ACTIVITY_STATUS_LABELS[props.activity_status as StopActivityStatus] ?? 'Неактивна'} — ${props.sensors_history_known === false ? 'нет истории датчиков' : props.sensors_online ? 'датчики в сети' : 'датчики не в сети'}, ${props.cameras_history_known === false ? 'нет истории камер' : props.cameras_online ? `камеры в сети (${props.online_camera_count})` : 'камеры не в сети'}`}</div>
+                ${props.address ? `<div class="text-muted-foreground text-xs">${escapeHtml(props.address)}</div>` : ''}
+                <div class="text-muted-foreground text-xs mt-1">${escapeHtml(display.label)}</div>
+                <div class="text-muted-foreground text-xs">Последний замер: ${escapeHtml(display.timestamp)}</div>
                 ${props.incident && props.has_equipment !== false ? `<div class="text-red-500 text-xs mt-1">${props.bin_full && props.glass_incident ? 'Урна переполнена, сработал датчик стекла' : props.bin_full ? 'Инцидент: урна переполнена' : 'Инцидент: сработал датчик стекла'}</div>` : ''}
               </div>`
               )
@@ -1552,13 +1559,6 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       setRoadsData({ type: "FeatureCollection", features: [] })
     }
 
-    if (hasModule('stops')) {
-      fetchBusStopsGeoJSON().then(data => { if (active) setBusStopsData(sensorsOnly ? toSensorsOnlyStops(data) : data) })
-      // fetchBusStopHeatmapData is called in a separate effect below
-    } else {
-      setBusStopsData({ type: "FeatureCollection", features: [] })
-    }
-
     if (hasModule('parks')) {
       fetchParksGeoJSON().then(data => { if (active) setParksData(data) })
     } else {
@@ -1982,7 +1982,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       if (stopClass === "sensors") return sd.has_controller === true
       // Клик по цифре «В сети» / «Не в сети» — те же правила, что у счётчиков.
       if (stopClass === "sensors-online" || stopClass === "sensors-offline") {
-        if (sd.has_controller !== true || sd.sensors_history_known === false) return false
+        if (['outside','waiting','unknown'].includes(sd.activity_status) || sd.has_controller !== true || sd.sensors_history_known === false) return false
         return Boolean(sd.sensors_online) === (stopClass === "sensors-online")
       }
       const wanted = stopClass === "cameras-online" ? "online" : "offline"
@@ -2019,6 +2019,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
             properties: {
               ...f.properties,
               ...(f.properties.sensor_data || {}),
+              status_color: mapStopPresentation(f.properties.sensor_data).color,
               cameraCount: camCount,
               ...(condition ? {
                 condition_color: CONDITION_COLORS[condition.level],
@@ -2138,17 +2139,11 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   // Статусы датчиков и камер остановок меняются постоянно — перечитываем раз в минуту,
   // пока вкладка на экране. Геометрия при этом берётся из кэша, обновляется только статус.
   useEffect(() => {
-    if (modulesLoading || !hasModule('stops')) return
-    let active = true
-    const refresh = () => {
-      if (document.visibilityState !== 'visible') return
-      fetchBusStopsGeoJSON().then(data => {
-        if (active && data.features.length) setBusStopsData(sensorsOnly ? toSensorsOnlyStops(data) : data)
-      })
+    if (modulesLoading || !hasModule('stops')) {
+      setBusStopsData({type: 'FeatureCollection', features: []})
+      return
     }
-    const interval = setInterval(refresh, STOP_STATUS_REFRESH_MS)
-    document.addEventListener('visibilitychange', refresh)
-    return () => { active = false; clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
+    return watchStopMap(data => setBusStopsData(sensorsOnly ? toSensorsOnlyStops(data) : data))
   }, [hasModule, sensorsOnly, modulesLoading])
 
   // Update bus stops visibility independently of full re-add
@@ -2867,9 +2862,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
 
       {stopConditionsSlot && stopConditionsBlock && createPortal(stopConditionsBlock, stopConditionsSlot)}
 
-      {stopCluster && (
+      {currentCluster && (
         <StopClusterPopup
-          cluster={stopCluster}
+          cluster={currentCluster}
           onClose={closeStopCluster}
           onSelect={selectClusterStop}
         />
@@ -2884,10 +2879,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
         outdoorTemperature={historicalAt ? null : outdoorTemperature}
         key={selectedBusStop?.id ?? "closed"}
         historicalAt={historySnapshot?.at}
-        busStop={selectedBusStop && {
-          ...selectedBusStop,
-          sensor_data: busStopsData?.features.find(feature => feature.properties.id === selectedBusStop.id)?.properties.sensor_data ?? selectedBusStop.sensor_data,
-        }}
+        busStop={selectedStop && selectedBusStop ? { ...selectedBusStop, ...selectedStop, sensor_data: selectedStop.sensor_data } : null}
         cameras={cameras.filter(camera => camera.busStopId === selectedBusStop?.id)}
         onClose={() => { setSelectedBusStop(null); setSelectedCamera(null) }}
       />

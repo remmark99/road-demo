@@ -2,7 +2,8 @@
 
 import { historicalCameras, historicalStops, type StopHistorySnapshot } from "@/lib/stop-history"
 import { useEffect, useMemo, useState } from "react"
-import { fetchBusStopsGeoJSON, STOP_STATUS_REFRESH_MS, toSensorsOnlyStops, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
+import { watchStopMap } from "@/lib/api/watch-stop-map"
+import { toSensorsOnlyStops, type BusStopsGeoJSON } from "@/lib/api/bus-stops"
 import { fetchCameras } from "@/lib/api/cameras"
 import { useModuleAccess } from "@/components/providers/module-context"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -241,6 +242,8 @@ const STATUS_COUNT_CLASS: Record<BusStopStatusKey, string> = {
     offline: "",
     incidents: "text-red-500",
     unknown: "text-violet-400",
+    outside: "text-slate-500",
+    waiting: "text-cyan-500",
     unequipped: "text-blue-500",
 }
 
@@ -337,18 +340,9 @@ export function BusStopsStats({
     const [statusFilters, setStatusFilters] = useBusStopStatusFilters()
 
     useEffect(() => {
-        if (modulesLoading) return
-        let active = true
-        const load = () => fetchBusStopsGeoJSON().then(data => {
-            // Сбой обновления не должен обнулять уже показанные цифры
-            if (active && data.features.length) setData(sensorsOnly ? toSensorsOnlyStops(data) : data)
-        })
-        const refresh = () => { if (document.visibilityState === 'visible') load() }
-        load()
-        const interval = setInterval(refresh, STOP_STATUS_REFRESH_MS)
-        document.addEventListener('visibilitychange', refresh)
-        return () => { active = false; clearInterval(interval); document.removeEventListener('visibilitychange', refresh) }
-    }, [sensorsOnly, modulesLoading])
+        if (modulesLoading || !modules.includes('stops')) { setData(null); return }
+        return watchStopMap(data => setData(sensorsOnly ? toSensorsOnlyStops(data) : data))
+    }, [modules, sensorsOnly, modulesLoading])
 
     useEffect(() => {
         if (modulesLoading) return
@@ -365,7 +359,7 @@ export function BusStopsStats({
         // могут быть только камеры, только датчики или и то, и другое.
         let withCameras = 0, withSensors = 0
         const statusCounts: Record<BusStopStatusKey, number> =
-            { online: 0, offline: 0, incidents: 0, unknown: 0, unequipped: 0 }
+            { online: 0, offline: 0, incidents: 0, unknown: 0, outside: 0, waiting: 0, unequipped: 0 }
         const sensorsOnline: FocusItem[] = []
         const sensorsOffline: FocusItem[] = []
 
@@ -399,7 +393,7 @@ export function BusStopsStats({
                     lat: info.lat,
                     spiderify: false,
                 }
-                if (sd.sensors_history_known === false) sensorsUnknown++
+                if (['outside','waiting','unknown'].includes(sd.activity_status) || sd.sensors_history_known === false) sensorsUnknown++
                 else if (sd.sensors_online) sensorsOnline.push(item)
                 else sensorsOffline.push(item)
             }

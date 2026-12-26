@@ -3,6 +3,7 @@ import {
     indexEquipmentStatus,
     monitoredCameraOnline,
     monitoredOnline,
+    STOP_CAMERA_INDEX_OFFSET,
     type EquipmentStatusRow,
 } from '../equipment-status'
 
@@ -23,7 +24,7 @@ import {
  *   inactive — neither is working
  */
 
-export type StopActivityStatus = 'active' | 'partial' | 'inactive' | 'unknown'
+export type StopActivityStatus = 'active' | 'partial' | 'inactive' | 'unknown' | 'outside' | 'waiting'
 
 /** How long a controller ping / sensor reading stays "fresh". */
 export const STOP_ACTIVITY_FRESHNESS_MS = 15 * 60 * 1000
@@ -42,6 +43,7 @@ export interface StopActivityEntry {
     activity_status: StopActivityStatus
     sensors_history_known?: boolean
     cameras_history_known?: boolean
+    last_data_at?: string | null
     last_ping_at: string | null
     last_sensor_at: string | null
     /**
@@ -82,6 +84,7 @@ function toGlassStatus(alarm: string | null | undefined): GlassSensorStatus {
 
 export interface StopActivityResponse {
     freshnessMs: number
+    outside?: number[]
     stops: Record<string, StopActivityEntry>
 }
 
@@ -111,13 +114,17 @@ export function isDeviation(alarm: string | null | undefined): boolean {
 }
 
 export const ACTIVITY_STATUS_LABELS: Record<StopActivityStatus, string> = {
+    outside: 'Вне лицензии',
+    waiting: 'Ожидание первых данных',
     unknown: 'Нет данных',
     active: 'Активна',
     partial: 'Частично активна',
-    inactive: 'Неактивна',
+    inactive: 'Не в сети',
 }
 
 export const ACTIVITY_STATUS_COLORS: Record<StopActivityStatus, string> = {
+    outside: '#475569',
+    waiting: '#06b6d4',
     unknown: '#a78bfa',
     active: '#22c55e',
     partial: '#eab308',
@@ -157,6 +164,7 @@ export interface SensorStateRow {
 }
 
 export interface CameraStatusRow {
+    last_seen_at?: string | null
     camera_index?: number | null
     bus_stop_id: number | null
     status: string | null
@@ -199,7 +207,7 @@ export function buildStopActivity({
         if (stopId === null || stopId === undefined) continue
 
         const previous = latestSensorAt.get(stopId)
-        if (row.updated_at && (!previous || row.updated_at > previous)) {
+        if (row.updated_at && isFresh(row.updated_at, Number.MAX_SAFE_INTEGER, now) && (!previous || Date.parse(row.updated_at) > Date.parse(previous))) {
             latestSensorAt.set(stopId, row.updated_at)
         }
 
@@ -221,6 +229,12 @@ export function buildStopActivity({
         if (isDigital && isDeviation(row.alarm)) incidents.add(stopId)
     }
 
+    function latest(...timestamps: (string | null | undefined)[]) {
+        return timestamps.reduce<string | null>((best, value) => value && isFresh(value, Number.MAX_SAFE_INTEGER, now)
+            && (!best || Date.parse(value) > Date.parse(best)) ? value : best, null)
+    }
+    const lastCameraAt = new Map<number, string | null>()
+    const offlineCamera = new Set<number>()
     const onlineCameras = new Map<number, number>()
     const totalCameras = new Map<number, number>()
 
@@ -228,6 +242,8 @@ export function buildStopActivity({
         const stopId = row.bus_stop_id
         if (stopId === null || stopId === undefined) continue
         totalCameras.set(stopId, (totalCameras.get(stopId) ?? 0) + 1)
+        lastCameraAt.set(stopId, latest(lastCameraAt.get(stopId), row.last_seen_at))
+        if (row.camera_index != null && row.camera_index >= STOP_CAMERA_INDEX_OFFSET && monitored.cameras.get(row.camera_index - STOP_CAMERA_INDEX_OFFSET) === 'offline') offlineCamera.add(stopId)
         const cameraOnline = monitoredCameraOnline(monitored.cameras, row.camera_index) ?? row.status === 'online'
         if (cameraOnline) {
             onlineCameras.set(stopId, (onlineCameras.get(stopId) ?? 0) + 1)
@@ -270,6 +286,9 @@ export function buildStopActivity({
             ? glassStatus.get(stop.id) === 'alarm'
             : incidents.has(stop.id)
 
+        const lastDataAt = latest(stop.last_ok_at, lastSensorAt, lastCameraAt.get(stop.id))
+        const waiting = (hasController || totalCameraCount > 0) && !sensorsOnline && !camerasOnline && !lastDataAt
+            && !controllerOutageIds.includes(stop.id) && monitored.controllers.get(stop.id) !== 'offline' && !offlineCamera.has(stop.id)
         stops[String(stop.id)] = {
             sensors_online: sensorsOnline,
             cameras_online: camerasOnline,
@@ -277,7 +296,8 @@ export function buildStopActivity({
             total_camera_count: totalCameraCount,
             has_controller: hasController,
             has_equipment: hasController || totalCameraCount > 0,
-            activity_status: resolveActivityStatus(sensorsOnline, camerasOnline),
+            activity_status: waiting ? 'waiting' : resolveActivityStatus(sensorsOnline, camerasOnline),
+            last_data_at: lastDataAt,
             last_ping_at: lastPingAt,
             last_sensor_at: lastSensorAt,
             incident: binFull.has(stop.id) || glassIncident,
@@ -290,13 +310,14 @@ export function buildStopActivity({
     return stops
 }
 
-export async function fetchStopActivity(): Promise<StopActivityResponse> {
+export async function fetchStopActivity(force = false): Promise<StopActivityResponse> {
     try {
-        return await sessionRequest('stop-activity',10_000,async () => {
-        const res = await fetch('/api/stop-activity', { cache: 'no-store' })
-        if (!res.ok) throw new Error(`Failed to fetch stop activity: ${res.status}`)
-        return await res.json() as StopActivityResponse
-        })
+        const read = async () => {
+            const res = await fetch('/api/stop-activity', { cache: 'no-store' })
+            if (!res.ok) throw new Error(`Failed to fetch stop activity: ${res.status}`)
+            return await res.json() as StopActivityResponse
+        }
+        return await sessionRequest('stop-activity',10_000,read,force)
     } catch (error) {
         console.error('Error fetching stop activity:', error)
         return { freshnessMs: STOP_ACTIVITY_FRESHNESS_MS, stops: {} }

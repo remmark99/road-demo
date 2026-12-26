@@ -52,6 +52,7 @@ export function historicalStops(data: BusStopsGeoJSON | null, cameras: Camera[],
         const sensorOnline = hasController && controller === 'online'
         const unknown = (!cameraKnown || (hasController && controller === 'unknown')) && !cameraOnline && !sensorOnline
         return { ...feature, properties: { ...feature.properties, sensor_data: {
+            sensors_only: old?.sensors_only,
             activity_status: sensorOnline && cameraOnline ? 'active' : sensorOnline || cameraOnline ? 'partial' : unknown ? 'unknown' : 'inactive',
             sensors_online: sensorOnline, cameras_online: cameraOnline,
             sensors_history_known: !hasController || controller !== 'unknown',

@@ -71,15 +71,22 @@ test('renders markup-like names literally and labels unnamed stops', t => {
   assert.match(buttonFor(list, 'Остановка').textContent, /Остановка/)
 })
 
-for (const [status, sensor_data, color] of [
-  ['no equipment', { has_equipment: false, incident: true }, 'bg-blue-500'],
-  ['incident', { has_equipment: true, incident: true, activity_status: 'active' }, 'bg-red-500'],
-  ['active', { has_equipment: true, activity_status: 'active' }, 'bg-green-500'],
-  ['partial', { has_equipment: true, activity_status: 'partial' }, 'bg-yellow-500'],
-  ['inactive', { has_equipment: true, activity_status: 'inactive' }, 'bg-gray-400'],
+for (const [status, has_equipment, incident, label, color] of [
+  ['inactive', false, true, 'Без оборудования', '#3b82f6'],
+  ['active', true, true, 'Инцидент', '#ef4444'],
+  ['active', true, false, 'Активна', '#22c55e'],
+  ['partial', true, false, 'Частично активна', '#eab308'],
+  ['inactive', true, false, 'Не в сети', '#9ca3af'],
+  ['unknown', false, false, 'Нет данных', '#a78bfa'],
+  ['outside', true, false, 'Вне лицензии', '#475569'],
+  ['waiting', true, false, 'Ожидание первых данных', '#06b6d4'],
 ]) {
-  test(`${status} stop shows a ${color} marker`, t => {
-    const list = renderList(t, [stop(42, { sensor_data })])
-    assert.ok(buttonFor(list, 'Остановка').querySelector(`.${color}`), `Expected ${color}`)
+  test(`cluster row shows ${label} with its map color`, t => {
+    const list = renderList(t, [stop(42, { sensor_data: { activity_status: status, has_equipment, incident } })])
+    const marker = buttonFor(list, 'Остановка').querySelector('[title]')
+    assert.equal(marker.title, label)
+    const swatch = document.createElement('span')
+    swatch.style.backgroundColor = color
+    assert.equal(marker.style.backgroundColor, swatch.style.backgroundColor)
   })
 }
