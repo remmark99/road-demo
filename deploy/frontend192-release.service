@@ -1,0 +1,22 @@
+[Unit]
+Description=Promote verified customer merge to Frontend 192 signed 004 only
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=frontend192-release
+Group=frontend192-release
+StateDirectory=frontend192-release
+StateDirectoryMode=0700
+UMask=0077
+Environment=FRONTEND192_STATE=/var/lib/frontend192-release
+EnvironmentFile=/etc/frontend192-release/settings
+ExecStart=/usr/bin/python3 -IB /opt/frontend192-release/release192.py --apply
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+TimeoutStartSec=15min

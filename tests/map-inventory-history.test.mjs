@@ -12,7 +12,7 @@ test('map history captures membership changes, ignores outages and restricts acc
             CREATE TABLE profiles(id uuid PRIMARY KEY, role text, modules text[]);
             GRANT SELECT ON profiles TO authenticated;
             GRANT USAGE ON SCHEMA auth TO authenticated;
-            CREATE TABLE bus_stops(id int PRIMARY KEY, geom text, controller_status text, ip_address text);
+            CREATE TABLE bus_stops(id int PRIMARY KEY, geom text, controller_status text, ip_address text, has_controller boolean NOT NULL DEFAULT false);
             CREATE TABLE cameras(camera_index int PRIMARY KEY, module text, bus_stop_id int, lat double precision, lng double precision, status text);
             -- Only the PostGIS predicate is stubbed: this test exercises the real triggers and RLS.
             CREATE FUNCTION public.ST_GeometryType(text) RETURNS text LANGUAGE sql IMMUTABLE AS $$ SELECT $1 $$;
@@ -35,6 +35,11 @@ test('map history captures membership changes, ignores outages and restricts acc
         assert.deepEqual((await rows()).at(-1),{cameras:1,stops:1})
         await db.exec("UPDATE bus_stops SET ip_address='192.0.2.1' WHERE id=12;")
         assert.equal((await db.query('SELECT sensor_stops FROM map_inventory_history ORDER BY id DESC LIMIT 1')).rows[0].sensor_stops,1)
+        await db.exec("UPDATE bus_stops SET ip_address=null WHERE id=12;")
+        const sensorStops = async () => (await db.query('SELECT sensor_stops FROM map_inventory_history ORDER BY id DESC LIMIT 1')).rows[0].sensor_stops
+        assert.equal(await sensorStops(),0)
+        await db.exec("UPDATE bus_stops SET has_controller=true WHERE id=12;")
+        assert.equal(await sensorStops(),1)
         const count=(await rows()).length
         await db.exec(migration)
         assert.equal((await rows()).length,count)

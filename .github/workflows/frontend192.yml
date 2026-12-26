@@ -1,0 +1,84 @@
+name: Frontend 192 signed 004
+on:
+  pull_request:
+    branches: [codex/autonomy125]
+  push:
+    branches: [codex/autonomy125]
+permissions: {}
+concurrency:
+  group: frontend192-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions: {contents: read}
+    env:
+      REVISION: ${{ github.sha }}
+      PROD: 'false'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - run: python3 -m unittest discover -s deploy -p test_release192.py
+      - name: Fixture image smoke (revision, BUILD_ID, unlicensed denial)
+        run: bash deploy/build-smoke192.sh
+  functional:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions: {contents: read}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Functional frontend gates (including both tests/package.json scripts)
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /work node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 sh -ec '
+            cp -R /src/. . && rm -rf .git
+            npm install -g pnpm@10.30.3 && pnpm install --frozen-lockfile && npm ci --prefix tests
+            npm run typecheck:notifications
+            node --test --test-concurrency=2 tests/*.test.cjs tests/*.test.mjs
+          '
+  publish:
+    needs: [build, functional]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/autonomy125' && vars.FRONTEND192_RELEASE == 'enabled'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, actions: read, packages: write, attestations: write, id-token: write}
+    env:
+      IMAGE: ghcr.io/remmark99/frontend-192-signed-004
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Confirm private destination and provenance policy before release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MODE: ${{ vars.FRONTEND192_PROVENANCE }}
+        run: |
+          [[ "$MODE" == github || "$MODE" == operator ]] || exit 1
+          test "$(gh api users/remmark99/packages/container/frontend-192-signed-004 --jq .visibility)" = private
+      - name: Build and smoke-test release image locally on the ephemeral runner
+        env:
+          PROD: 'true'
+          REVISION: ${{ github.sha }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.FRONTEND192_BROWSER_ANON }}
+          NEXT_PUBLIC_SUPABASE_COOKIE_NAME: ${{ vars.FRONTEND192_BROWSER_COOKIE }}
+          NEXT_PUBLIC_DEFAULT_ACTIVE_MODULES: ${{ vars.FRONTEND192_DEFAULT_MODULES }}
+          NEXT_PUBLIC_MAP_TILES: ${{ vars.FRONTEND192_MAP_TILES }}
+        run: bash deploy/build-smoke192.sh
+      - name: Publish only the already-tested image
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' frontend192:checked)" = "$GITHUB_SHA"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag frontend192:checked "$IMAGE:$GITHUB_SHA"
+          docker push "$IMAGE:$GITHUB_SHA"
+          ref=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          [[ "$ref" =~ ^ghcr.io/remmark99/frontend-192-signed-004@sha256:[0-9a-f]{64}$ ]]
+          printf '%s %s\n' "$GITHUB_SHA" "$ref" >> "$GITHUB_STEP_SUMMARY"
+          printf 'digest=%s\n' "${ref##*@}" >> "$GITHUB_OUTPUT"
+      - if: vars.FRONTEND192_PROVENANCE == 'github'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}

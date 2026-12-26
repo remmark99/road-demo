@@ -37,11 +37,18 @@ test('notification pages reuse requests and fetch one lookahead row without coun
 })
 test('white workbook uses thin borders on normal, header and wrapped cells without stripes',()=>{
  const {createXlsx}=load('lib/exports/xlsx.ts'),{unzipSync,strFromU8}=require('fflate')
- const files=unzipSync(createXlsx([{name:'Сводка',rows:[['Место','Количество'],['Тест',3]],wrapColumns:[0]}]))
+ const files=unzipSync(createXlsx([{name:'Сводка',rows:[['Место','Количество','Статус'],['Тест',3,'В сети'],['Другой',2,'Не работает'],['Ещё',1,'Частично']],wrapColumns:[0],statusColumns:[2]}]))
  const styles=strFromU8(files['xl/styles.xml']);assert.match(styles,/<left style="thin">/);assert.match(styles,/<bottom style="thin">/)
- assert.equal((styles.match(/applyBorder="1"/g)||[]).length,3)
- assert.match(styles,/<cellXfs count="4"><xf xfId="0" fontId="0" fillId="0" borderId="0"\/>/);
- assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/r="B2" s="3"/);
+ assert.equal((styles.match(/applyBorder="1"/g)||[]).length,6)
+ assert.match(styles,/<cellXfs count="7"><xf xfId="0" fontId="0" fillId="0" borderId="0"\/>/);
+ const sheet=strFromU8(files['xl/worksheets/sheet1.xml'])
+ for (const [cell,style] of [['A1',1],['A2',2],['B2',3],['C2',4],['C3',5],['C4',6]]) {
+  assert.match(sheet,new RegExp(`<c r="${cell}"[^>]* s="${style}"`),cell)
+ }
+ const formats=styles.match(/<cellXfs[^>]*>(.*?)<\/cellXfs>/)[1].match(/<xf [^>]*>/g)
+ for (const [index,fill] of [2,2,2,3,4,5].entries()) {
+  assert.match(formats[index+1],/borderId="1"/);assert.match(formats[index+1],new RegExp(`fillId="${fill}"`))
+ }
  assert.match(styles,/FFFFFFFF/);assert.match(strFromU8(files['xl/tables/table1.xml']),/showRowStripes="0"/)
 })
 
