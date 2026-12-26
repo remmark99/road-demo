@@ -29,6 +29,7 @@ import { fetchTkoSitesGeoJSON } from "@/lib/api/tko-sites"
 import { SHORELINE_GEOJSON } from "@/lib/mock/shoreline"
 import type { Camera, RoadStatus, AnchorsGeoJSON, TkoSitesGeoJSON, MapFocusTarget, StopEquipmentClass } from "@/lib/types"
 
+import { MemorialLayer } from "./memorial-layer"
 import { VideoModal } from "./video-modal"
 import { BusStopModal, type SelectedBusStop } from "./bus-stop-modal"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -297,7 +298,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
     setSelectedBusStop(stop)
   }
 
-  const { modules, hasModule, sensorsOnly, loading: modulesLoading } = useModuleAccess()
+  const { modules, hasModule, sensorsOnly, licenseState, loading: modulesLoading } = useModuleAccess()
   const { city } = useCity()
   const [isDark, setIsDark] = useState(true)
   const lastThemeRef = useRef(isDark)
@@ -2863,6 +2864,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
             )}
           </PopoverContent>
         </Popover>
+        {mapLoaded && city.id === "surgut" && !historySnapshot && !sensorsOnly && licenseState === "ok" && hasModule("memorials") && (
+          <MemorialLayer mapRef={map} />
+        )}
       </div>
 
       {stopConditionsSlot && stopConditionsBlock && createPortal(stopConditionsBlock, stopConditionsSlot)}
