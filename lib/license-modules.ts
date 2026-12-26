@@ -73,6 +73,7 @@ export const MODULE_LABELS: Record<string, string> = {
     shore: 'Безопасный берег',
     transport: 'Общественный транспорт',
     parks: 'Безопасный парк',
+    memorials: 'Мемориалы',
     asr: 'Мониторинг ТКО',
     smoking: 'Курение',
     lying_person: 'Лежащий человек',
@@ -86,6 +87,9 @@ export const MODULE_LABELS: Record<string, string> = {
 /** Модули, которые продаются лицензией, в порядке прайс-листа от 01.10.2026. */
 export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr'] as const
 
+// Пилот доступен для назначения по правам сервера, в прайс-лист не входит.
+const ASSIGNABLE_MODULES = [...LICENSE_MODULES, 'memorials'] as const
+
 export interface ModuleOption {
     id: string
     name: string
@@ -93,7 +97,7 @@ export interface ModuleOption {
 
 /** Каталог выдачи: продаваемые модули в порядке прайса. */
 export function moduleCatalog(): ModuleOption[] {
-    return LICENSE_MODULES.map((id) => ({ id, name: MODULE_LABELS[id] }))
+    return ASSIGNABLE_MODULES.map((id) => ({ id, name: MODULE_LABELS[id] }))
 }
 
 /**
@@ -136,7 +140,7 @@ export function partitionModules(
     requested: readonly string[],
     licenseModules: readonly string[] | null,
 ): { allowed: string[]; outsideLicense: string[]; unknown: string[] } {
-    const catalog = new Set<string>(LICENSE_MODULES)
+    const catalog = new Set<string>(ASSIGNABLE_MODULES)
     const licensed = licenseModules === null ? null : new Set(licenseModules)
     const allowed: string[] = []
     const outsideLicense: string[] = []

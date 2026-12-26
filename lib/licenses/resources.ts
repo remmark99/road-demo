@@ -50,7 +50,7 @@ export type LicenseDetail = {
 }
 
 export function inventoryModules(modules: readonly string[]): string[] {
-  const platform = new Set(['roads', 'stops', 'parks', 'shore', 'transport', 'asr'])
+  const platform = new Set(['roads', 'stops', 'parks', 'shore', 'transport', 'asr', 'memorials'])
   const stopDetections = new Set(['smoking', 'lying_person', 'bin_fullness', 'dogs_without_people', 'abandoned_object', 'busyness', 'stage2_verification'])
   return [...new Set(modules.flatMap(key => platform.has(key) ? [key] : stopDetections.has(key) ? ['stops'] : []))]
 }
