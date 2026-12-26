@@ -1,6 +1,5 @@
 import { isStopSensorsOnly } from "@/lib/access-scope"
 import { getActiveLicense } from "@/lib/license"
-import { withDemoModules } from "@/lib/license-modules"
 import { memorialSource } from "@/lib/memorial-source"
 import { createClient } from "@/lib/supabase/server"
 
@@ -11,7 +10,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
   if (!source) return new Response(null, { status: 404 })
 
   const license = getActiveLicense()
-  if (!license || !withDemoModules(license.modules, process.env.LICENSE_DEMO_MODULES).modules.includes("memorials")) {
+  if (!license || !license.modules.includes("memorials")) {
     return new Response(null, { status: 403 })
   }
 

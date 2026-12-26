@@ -41,23 +41,6 @@ export function filterModulesByLicense(
 }
 
 /**
- * Временный демо-доступ: модули из `LICENSE_DEMO_MODULES` (через запятую) добавляются
- * к модулям подписанной лицензии, пока переменная задана на сервере. Нужен, чтобы
- * показать заказчику непроданные модули без перевыпуска license.key; убирается
- * удалением переменной. Работает только поверх действующей лицензии.
- */
-export function withDemoModules(
-    licenseModules: readonly string[],
-    demoModules: string | undefined,
-): { modules: string[]; demo: string[] } {
-    const licensed = new Set(licenseModules)
-    const demo = Array.from(new Set(
-        (demoModules || '').split(',').map((module) => module.trim()).filter(Boolean),
-    )).filter((module) => !licensed.has(module))
-    return { modules: [...licenseModules, ...demo], demo }
-}
-
-/**
  * Названия модулей: идентификатор → слово, которым модуль называется в лицензии,
  * прайсе, админке и интерфейсе оператора.
  *
@@ -84,11 +67,8 @@ export const MODULE_LABELS: Record<string, string> = {
     stage2_verification: 'Проверка событий',
 }
 
-/** Модули, которые продаются лицензией, в порядке прайс-листа от 01.10.2026. */
-export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr'] as const
-
-// Пилот доступен для назначения по правам сервера, в прайс-лист не входит.
-const ASSIGNABLE_MODULES = [...LICENSE_MODULES, 'memorials'] as const
+/** Модули, которые продаются лицензией, в порядке отображения. */
+export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr', 'memorials'] as const
 
 export interface ModuleOption {
     id: string
@@ -97,7 +77,7 @@ export interface ModuleOption {
 
 /** Каталог выдачи: продаваемые модули в порядке прайса. */
 export function moduleCatalog(): ModuleOption[] {
-    return ASSIGNABLE_MODULES.map((id) => ({ id, name: MODULE_LABELS[id] }))
+    return LICENSE_MODULES.map((id) => ({ id, name: MODULE_LABELS[id] }))
 }
 
 /**
@@ -140,7 +120,7 @@ export function partitionModules(
     requested: readonly string[],
     licenseModules: readonly string[] | null,
 ): { allowed: string[]; outsideLicense: string[]; unknown: string[] } {
-    const catalog = new Set<string>(ASSIGNABLE_MODULES)
+    const catalog = new Set<string>(LICENSE_MODULES)
     const licensed = licenseModules === null ? null : new Set(licenseModules)
     const allowed: string[] = []
     const outsideLicense: string[] = []

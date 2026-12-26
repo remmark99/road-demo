@@ -3,7 +3,6 @@ import {createClient} from '@/lib/supabase/server'
 import {createNotificationAdminClient} from '@/lib/notifications/admin'
 import {isStopSensorsOnly} from '@/lib/access-scope'
 import {validateLicense} from '@/lib/license'
-import {withDemoModules} from '@/lib/license-modules'
 import {liveStopIds} from '@/lib/live-stop-scope'
 
 export const dynamic = 'force-dynamic'
@@ -17,7 +16,7 @@ export async function GET(request: Request) {
     const profile = await db.from('profiles').select('modules').eq('id',user.id).single()
     if (profile.error || !Array.isArray(profile.data?.modules)) return reply({error:'Нет доступа'},403)
     let licensed: string[]
-    try { licensed = withDemoModules(validateLicense().modules, process.env.LICENSE_DEMO_MODULES).modules }
+    try { licensed = validateLicense().modules }
     catch { return reply({error:'Лицензия недоступна'},503) }
     const modules: string[] = profile.data.modules.filter((m:string) => licensed.includes(m))
     if (!modules.length) return reply([])

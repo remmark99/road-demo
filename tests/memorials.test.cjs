@@ -53,7 +53,7 @@ test("Доступ к видео требует лицензию, профиль
   const get = () => GET(new Request("https://example.test"), { params: Promise.resolve({path: ["main","index.m3u8"]}) })
   process.env.LICENSE_DEMO_MODULES = "memorials"
   assert.equal((await get()).status, 403)
-  license = { modules: ["stops"] }
+  license = { modules: ["stops", "memorials"] }
   assert.equal((await get()).status, 401)
   user = { id: "operator" }
   assert.equal((await get()).status, 403)
@@ -61,11 +61,9 @@ test("Доступ к видео требует лицензию, профиль
   user.app_metadata = { access_scope: "stop_sensors" }
   assert.equal((await get()).status, 403)
   user.app_metadata = {}
-  delete process.env.LICENSE_DEMO_MODULES
+  license.modules.pop()
   assert.equal((await get()).status, 403)
   assert.equal(upstream.mock.callCount(), 0)
-  process.env.LICENSE_DEMO_MODULES = "memorials"
-  assert.equal((await get()).status, 200)
   delete process.env.LICENSE_DEMO_MODULES
   license.modules.push("memorials")
   assert.equal((await get()).status, 200)
@@ -74,8 +72,8 @@ test("Доступ к видео требует лицензию, профиль
 })
 
 test("Пилот назначается только при наличии права на сервере", () => {
-  const { licensedCatalog, partitionModules, withDemoModules } = licenseModules
-  const pilot = withDemoModules(["stops"], "memorials").modules
+  const { licensedCatalog, partitionModules } = licenseModules
+  const pilot = ["stops", "memorials"]
   assert.deepEqual(licensedCatalog(pilot).at(-1), { id: "memorials", name: "Мемориалы" })
   assert.deepEqual(partitionModules(["memorials"], ["stops"]).outsideLicense, ["memorials"])
   assert.deepEqual(partitionModules(["memorials"], pilot).allowed, ["memorials"])

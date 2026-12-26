@@ -2,10 +2,9 @@ import type { CustomerLicense } from './types'
 // Названия модулей живут в общем словаре фронтенда: их читают админка заказчика
 // (выдача доступов) и эта панель — расхождение означало бы, что в лицензии модуль
 // назван одним словом, а в интерфейсе другим.
-import { MODULE_LABELS } from '../license-modules'
+import { LICENSE_MODULES, MODULE_LABELS } from '../license-modules'
+export { LICENSE_MODULES }
 
-/** Модули, которые продаются лицензией, в порядке прайса. */
-export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr'] as const
 // Лицензии, выпущенные до перехода на модули, перечисляют детекции пайплайна
 // остановок. Подписанные данные не трогаем — сводим к модулю прайса при показе.
 const STOP_DETECTIONS = new Set(['smoking', 'lying_person', 'bin_fullness', 'dogs_without_people', 'abandoned_object', 'busyness', 'stage2_verification'])
@@ -50,7 +49,7 @@ export type LicenseDetail = {
 }
 
 export function inventoryModules(modules: readonly string[]): string[] {
-  const platform = new Set(['roads', 'stops', 'parks', 'shore', 'transport', 'asr', 'memorials'])
+  const platform = new Set<string>(LICENSE_MODULES)
   const stopDetections = new Set(['smoking', 'lying_person', 'bin_fullness', 'dogs_without_people', 'abandoned_object', 'busyness', 'stage2_verification'])
   return [...new Set(modules.flatMap(key => platform.has(key) ? [key] : stopDetections.has(key) ? ['stops'] : []))]
 }
