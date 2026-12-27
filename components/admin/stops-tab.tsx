@@ -20,7 +20,7 @@ export function StopsTab() {
     const model = useStopActivation()
     const { state, error, retryLoad } = model
     return (
-        <section aria-label="Аналитика остановок" className="min-w-0 overflow-hidden rounded-xl border bg-card text-card-foreground shadow-sm">
+        <section aria-label="Аналитика остановок" className="min-w-0 overflow-clip rounded-xl border bg-card text-card-foreground shadow-sm">
             {error && <p role="alert" className="border-b bg-destructive/5 px-5 py-3 text-sm text-destructive">{error}</p>}
             {state ? (
                 <StopTable key={state.activation.digest + ':' + state.activation.revision} model={model} limit={state.max_active_stops} />
@@ -90,7 +90,7 @@ function StopTable({ model, limit }: { model: ReturnType<typeof useStopActivatio
 
     return (
         <>
-            <div className="space-y-5 p-4 sm:p-5">
+            <div className="space-y-3 p-4 sm:px-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                     <h2 className="text-lg font-semibold tracking-tight">Аналитика остановок</h2>
                     <div className="flex items-center gap-3 text-sm tabular-nums">
@@ -119,7 +119,59 @@ function StopTable({ model, limit }: { model: ReturnType<typeof useStopActivatio
                 </div>
             </div>
 
-            <div className="border-y [&_[data-slot=table-container]]:max-h-[min(56dvh,640px)] [&_[data-slot=table-container]]:overflow-auto">
+            <div role="group" aria-label="Действия с остановками" className="sticky top-14 z-20 border-t bg-card shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm sm:px-5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span aria-live="polite" className="inline-flex items-center gap-1 font-medium tabular-nums">
+                            {picked.length ? (
+                                <>
+                                    Выбрано {picked.length} из {rows.length}
+                                    <Button size="icon-xs" variant="ghost" aria-label="Снять выделение" disabled={locked} onClick={clear}><X /></Button>
+                                </>
+                            ) : `Выбрано 0 из ${rows.length}`}
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Button size="sm" variant="outline" disabled={locked || picked.length === toAdd} onClick={() => prepare(false)}><Minus />Отключить</Button>
+                        <Button size="sm" variant="outline" disabled={locked || !toAdd || toAdd > free} onClick={() => prepare(true)}><Plus />Подключить</Button>
+                    </div>
+                </div>
+                {locked && (
+                    <p role="status" className="flex items-center gap-2 px-4 pb-3 text-sm sm:px-5"><Loader2 className="size-4 animate-spin" />
+                        {saving ? 'Проверяем изменения…' : 'Идёт отзыв доступа. Дождитесь завершения.'}
+                        {pending != null && ` Ожидают подключения: ${pending}`}
+                    </p>
+                )}
+                {!locked && toAdd > free && <p role="status" className="px-4 pb-2 text-sm text-amber-800 sm:px-5 dark:text-amber-300">Не хватает мест · {toAdd - free}</p>}
+                {dirty && !locked && (
+                    <div className="border-t bg-teal-500/5 px-4 py-2.5 sm:px-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3 has-[details[open]]:items-start">
+                            <details className="group min-w-0 flex-1 basis-64">
+                                <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 text-sm">
+                                    <strong>Будет подключено {selected.size} из {limit}</strong>
+                                    {add.length > 0 && <span className="font-medium text-emerald-700 dark:text-emerald-400">+{add.length}</span>}
+                                    {remove.length > 0 && <span className="font-medium text-rose-700 dark:text-rose-400">−{remove.length}</span>}
+                                    <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">Список изменений<ChevronDown className="size-4 group-open:rotate-180" /></span>
+                                </summary>
+                                <ul className="mt-3 max-h-[min(22dvh,12rem)] divide-y overflow-auto text-sm">
+                                    {directory.filter(s => selected.has(s.id) !== activeIds.has(s.id)).map(s => (
+                                        <li key={s.id} className="py-2">
+                                            <strong>{selected.has(s.id) ? 'Подключить' : 'Отключить'}</strong> — №{s.id} · {stopName(s)}{s.address && ' · ' + s.address}
+                                        </li>
+                                    ))}
+                                </ul>
+                            </details>
+                            <div className="flex items-center gap-2">
+                                <Button variant="ghost" onClick={() => { clear(); cancel() }}>Отменить</Button>
+                                <Button disabled={picked.length > 0} onClick={apply} className="bg-teal-700 text-white hover:bg-teal-800"><Check />Применить</Button>
+                            </div>
+                        </div>
+                        {picked.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Выберите действие для отмеченных строк или снимите выделение.</p>}
+                        {!!add.length && !!remove.length && <p className="mt-2 text-xs text-muted-foreground">Новые остановки подключатся после общей паузы не менее 30 секунд.</p>}
+                    </div>
+                )}
+            </div>
+            <div className="border-t [&_[data-slot=table-container]]:max-h-[clamp(20rem,100dvh-29rem,44rem)] [&_[data-slot=table-container]]:overflow-auto">
                 <Table aria-label="Остановки" className="select-none">
                     <TableHeader className="sticky top-0 z-10 bg-muted">
                         <TableRow>
@@ -180,58 +232,6 @@ function StopTable({ model, limit }: { model: ReturnType<typeof useStopActivatio
                 </Table>
                 {!rows.length && <p role="status" className="p-8 text-center text-sm text-muted-foreground">Остановки не найдены</p>}
             </div>
-            <div className={dirty && !picked.length && !locked ? 'hidden' : "flex min-h-16 flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm sm:px-5"}>
-                {locked ? (
-                    <p role="status" className="flex items-center gap-2"><Loader2 className="size-4 animate-spin" />
-                        {saving ? 'Проверяем изменения…' : 'Идёт отзыв доступа. Дождитесь завершения.'}
-                        {pending != null && ` Ожидают подключения: ${pending}`}
-                    </p>
-                ) : picked.length ? (
-                    <>
-                        <div className="flex items-center gap-2">
-                            <strong aria-live="polite">Выбрано {picked.length}</strong>
-                            <Button size="icon-xs" variant="ghost" aria-label="Снять выделение" onClick={clear}><X /></Button>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                            {toAdd > free && <span className="text-xs text-muted-foreground">Не хватает мест · {toAdd - free}</span>}
-                            <Button size="sm" variant="outline" disabled={picked.length === toAdd} onClick={() => prepare(false)}><Minus />Отключить</Button>
-                            <Button size="sm" variant="outline" disabled={!toAdd || toAdd > free} onClick={() => prepare(true)}><Plus />Подключить</Button>
-                        </div>
-                    </>
-                ) : (
-                    <>
-                        <span className="text-muted-foreground">Показано {rows.length} из {directory.length}</span>
-                        <span className="text-xs text-muted-foreground"><kbd className="rounded border bg-muted px-1.5 py-0.5 font-medium">Shift</kbd> + клик для выбора диапазона</span>
-                    </>
-                )}
-            </div>
-            {dirty && !locked && (
-                <div className="bg-muted/40 px-4 py-4 sm:px-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3 has-[details[open]]:items-start">
-                        <details className="group min-w-0 flex-1 basis-64">
-                            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-3 text-sm">
-                                <strong>Будет подключено {selected.size} из {limit}</strong>
-                                {add.length > 0 && <span className="font-medium text-emerald-700 dark:text-emerald-400">+{add.length}</span>}
-                                {remove.length > 0 && <span className="font-medium text-rose-700 dark:text-rose-400">−{remove.length}</span>}
-                                <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">Список изменений<ChevronDown className="size-4 group-open:rotate-180" /></span>
-                            </summary>
-                            <ul className="mt-3 max-h-48 divide-y overflow-auto text-sm">
-                                {directory.filter(s => selected.has(s.id) !== activeIds.has(s.id)).map(s => (
-                                    <li key={s.id} className="py-2">
-                                        <strong>{selected.has(s.id) ? 'Подключить' : 'Отключить'}</strong> — №{s.id} · {stopName(s)}{s.address && ' · ' + s.address}
-                                    </li>
-                                ))}
-                            </ul>
-                        </details>
-                        <div className="flex items-center gap-2">
-                            <Button variant="ghost" onClick={() => { clear(); cancel() }}>Отменить</Button>
-                            <Button disabled={picked.length > 0} onClick={apply} className="bg-teal-700 text-white hover:bg-teal-800"><Check />Применить</Button>
-                        </div>
-                    </div>
-                    {picked.length > 0 && <p className="mt-2 text-xs text-muted-foreground">Выберите действие для отмеченных строк или снимите выделение.</p>}
-                    {!!add.length && !!remove.length && <p className="mt-2 text-xs text-muted-foreground">Новые остановки подключатся после общей паузы не менее 30 секунд.</p>}
-                </div>
-            )}
         </>
     )
 }
