@@ -28,7 +28,7 @@ import {
   fetchAlerts,
   fetchLyingPersonEpisodes,
   ALERT_TYPE_CONFIG,
-  ALERT_CATEGORIES,
+  type AlertCategory,
   getRussianAlertMessage,
   type LyingPersonEpisode,
 } from "@/lib/api/alerts"
@@ -50,7 +50,8 @@ import {
   INCIDENT_CATEGORY_ALIASES,
   type ControllerAlert,
 } from "@/lib/api/controller-alerts"
-import { controllerKindFilter, feedKindShows, feedKindTypes, pruneForFeedKind, type FeedKind } from "@/lib/notifications/feed-kind"
+import { cameraFeed } from "@/lib/notifications/camera-feed"
+import { controllerKindFilter, feedKindShows, pruneForFeedKind, type FeedKind } from "@/lib/notifications/feed-kind"
 import { FeedKindToggle } from "@/components/notifications/feed-kind-toggle"
 import type { Alert, Camera } from "@/lib/types"
 import { Card, CardContent } from "@/components/ui/card"
@@ -123,7 +124,7 @@ import {
 } from "@/lib/stop-analytics-config"
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50]
-const LYING_EPISODE_REFRESH_INTERVAL_MS = 30_000
+const CAMERA_FEED_REFRESH_INTERVAL_MS = 30_000
 const TRASH_OVERFLOW_FILTER_TYPES = [...STOP_TRASH_OVERFLOW_ALERT_TYPES]
 const TRASH_OVERFLOW_FILTER_KEY = "trash-overflow"
 
@@ -195,11 +196,25 @@ function isTrashOverflowType(type: string) {
   return TRASH_OVERFLOW_FILTER_TYPES.includes(type as typeof STOP_TRASH_OVERFLOW_ALERT_TYPES[number])
 }
 
+const categoryStyles: Record<AlertCategory, { Icon: LucideIcon; color: string }> = {
+  equipment: { Icon: Truck, color: "text-blue-400" },
+  repair: { Icon: Wrench, color: "text-orange-400" },
+  cleaning: { Icon: Sparkles, color: "text-cyan-400" },
+  shore_security: { Icon: ShieldAlert, color: "text-amber-500" },
+  shore_safety: { Icon: LifeBuoy, color: "text-red-500" },
+  park_monitoring: { Icon: ShieldAlert, color: "text-emerald-400" },
+  transport_monitoring: { Icon: BusFront, color: "text-sky-400" },
+  memorials: { Icon: Landmark, color: "text-amber-400" },
+  bus_stop_monitoring: { Icon: BusFront, color: "text-amber-400" },
+  bus_stop_equipment: { Icon: Cctv, color: "text-red-400" },
+}
+
 function buildAlertTypeFilterButtons(types: string[], fallbackIcon: LucideIcon): AlertTypeFilterButton[] {
   const buttons: AlertTypeFilterButton[] = []
   let trashOverflowAdded = false
 
   for (const type of types) {
+    if (type === CAMERA_ONLINE) continue
     if (isTrashOverflowType(type)) {
       if (trashOverflowAdded) continue
 
@@ -224,7 +239,7 @@ function buildAlertTypeFilterButtons(types: string[], fallbackIcon: LucideIcon):
 
     buttons.push({
       key: type,
-      types: [type],
+      types: type === CAMERA_OFFLINE ? [CAMERA_OFFLINE, CAMERA_ONLINE] : [type],
       label: config.label,
       Icon: alertIcons[type] || fallbackIcon,
     })
@@ -508,8 +523,8 @@ function getAlertLocationId(alert: Alert) {
 }
 
 function getAlertStopDisplay(alert: Alert) {
-  if (alert.module_name === "memorials") {
-    return { label: "Вечный огонь", detail: alert.source_video || "" }
+  if (alert.module_name !== "stops") {
+    return { label: alert.source_video || "Место не указано", detail: alert.camera_index == null ? "" : `Камера ${alert.camera_index}` }
   }
   // Массовое отключение оборудования: одно уведомление на много остановок.
   if (getMetadataString(alert.metadata, ["scope"]) === "mass") {
@@ -769,24 +784,17 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
     const raw = Number(searchParams.get("stop"))
     return Number.isInteger(raw) && raw > 0 ? raw : null
   }, [searchParams])
-  const { hasModule, modules } = useModuleAccess()
-  const sourceModule = modules.length === 1 && modules[0] === "memorials"
-    ? "memorials"
-    : searchParams.get("module") || undefined
-  const hasRoads = hasModule("roads")
-  const hasShore = hasModule("shore")
-  const hasParks = hasModule("parks")
-  const hasTransport = hasModule("transport")
-  const hasStops = hasModule("stops")
-  const hasMemorials = hasModule("memorials")
-
+  const { modules } = useModuleAccess()
+  const [moduleFilter, setModuleFilter] = useState(() => searchParams.get("module"))
   const [selectedTypes, setSelectedTypes] = useState<string[]>(querySelectedTypes)
-  const [repairShortcutSelected, setRepairShortcutSelected] = useState(false)
-  const [selectedKind, setFeedKind] = useState<FeedKind>(() => {
+  const [feedKind, setFeedKind] = useState<FeedKind>(() => {
     const kind = searchParams.get("kind")
     return kind === "all" || kind === "events" || kind === "equipment" ? kind : "events"
   })
-  const feedKind = hasStops ? selectedKind : 'events'
+  const { groups, feedTypes, equipmentTypes, sourceModule } = useMemo(
+    () => cameraFeed(modules, feedKind, selectedTypes, moduleFilter),
+    [modules, feedKind, selectedTypes, moduleFilter]
+  )
   const [cameraSearch, setCameraSearch] = useState('')
   const effectiveCameras = useMemo(() => filteredCameraIndexes(places, cameraSearch, selectedCameras), [places, cameraSearch, selectedCameras])
   const [alerts, setAlerts] = useState<Alert[]>([])
@@ -799,21 +807,21 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(25)
   const [expandedId, setExpandedId] = useState<string | null>(initialAlertId)
-  const [episodeRefreshTick, setEpisodeRefreshTick] = useState(0)
+  const [feedRefreshTick, setFeedRefreshTick] = useState(0)
   // Фоновое обновление раз в 30 с не должно менять список на спиннер:
   // страница схлопывается и прокрутка улетает наверх.
-  const lastRefreshTick = useRef(episodeRefreshTick)
+  const lastRefreshTick = useRef(feedRefreshTick)
   const scrolledToAlert = useRef(false)
   const { lightboxProps, openLightbox } = useMediaLightbox()
   useEffect(() => {
     // Refresh even an empty feed so the first incident appears without a reload.
-    if (!hasStops && !hasMemorials) return
+    if (!feedTypes.length) return
     const timer = window.setInterval(
-      () => setEpisodeRefreshTick((current) => current + 1),
-      LYING_EPISODE_REFRESH_INTERVAL_MS
+      () => setFeedRefreshTick((current) => current + 1),
+      CAMERA_FEED_REFRESH_INTERVAL_MS
     )
     return () => window.clearInterval(timer)
-  }, [hasStops, hasMemorials])
+  }, [feedTypes.length])
 
   useEffect(() => {
     if (initialAlertId && !loading && !scrolledToAlert.current) {
@@ -828,62 +836,14 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
     }
   }, [initialAlertId, loading])
 
-  const allowedTypes = useMemo(() => {
-    const types: string[] = []
-    if (hasRoads) {
-      types.push(
-        ...ALERT_CATEGORIES.equipment.types,
-        ...ALERT_CATEGORIES.cleaning.types,
-        ...ALERT_CATEGORIES.repair.types
-      )
-    }
-    if (hasShore) {
-      types.push(
-        ...ALERT_CATEGORIES.shore_security.types,
-        ...ALERT_CATEGORIES.shore_safety.types
-      )
-    }
-    if (hasParks) {
-      types.push(...ALERT_CATEGORIES.park_monitoring.types)
-    }
-    if (hasTransport) {
-      types.push(...ALERT_CATEGORIES.transport_monitoring.types)
-    }
-    if (hasMemorials) types.push(...ALERT_CATEGORIES.memorials.types)
-    if (hasStops) {
-      types.push(
-        ...ALERT_CATEGORIES.bus_stop_monitoring.types,
-        ...ALERT_CATEGORIES.bus_stop_equipment.types
-      )
-    }
-    return types
-  }, [hasMemorials, hasParks, hasRoads, hasShore, hasStops, hasTransport])
-
-  const repairTypes = ALERT_CATEGORIES.repair.types
-  const effectiveSelectedTypes = useMemo(
-    () =>
-      repairShortcutSelected && hasRoads
-        ? Array.from(new Set([...selectedTypes, ...repairTypes])).filter(type => allowedTypes.includes(type))
-        : selectedTypes.filter(type => allowedTypes.includes(type)),
-    [repairShortcutSelected, repairTypes, selectedTypes, allowedTypes, hasRoads]
-  )
-  const feedTypes = useMemo(
-    () =>
-      feedKindTypes(
-        effectiveSelectedTypes.length > 0 ? effectiveSelectedTypes : allowedTypes,
-        feedKind,
-        ALERT_CATEGORIES.bus_stop_equipment.types
-      ),
-    [allowedTypes, effectiveSelectedTypes, feedKind]
-  )
   // «Снова в сети» не выводится отдельной строкой: оно закрывает событие «не в сети».
   const requestTypes = useMemo(() => mergeCameraLinkTypes(feedTypes), [feedTypes])
 
   useEffect(() => { setPage(0) }, [period.from, period.to, period.start, period.end])
 
   useEffect(() => {
-    const background = lastRefreshTick.current !== episodeRefreshTick
-    lastRefreshTick.current = episodeRefreshTick
+    const background = lastRefreshTick.current !== feedRefreshTick
+    lastRefreshTick.current = feedRefreshTick
     if (!background) setLoading(true)
     let bounds
     try { bounds = notificationPeriodBounds(period) } catch {
@@ -932,14 +892,11 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
   }, [
     requestTypes,
     effectiveCameras,
-    period.from,
-    period.to,
-    period.start,
-    period.end,
+    period,
     sourceModule,
     page,
     pageSize,
-    episodeRefreshTick,
+    feedRefreshTick,
   ])
 
   const totalPages = Math.ceil(total / pageSize)
@@ -947,51 +904,35 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
   const toggleTypes = (types: readonly string[]) => {
     setLoading(true)
     setPage(0)
-    if (types.some((type) => repairTypes.includes(type))) {
-      setRepairShortcutSelected(false)
-    }
     const typeSet = new Set(types)
     setSelectedTypes((prev) =>
-      types.some((type) => prev.includes(type))
+      types.every((type) => prev.includes(type))
         ? prev.filter((type) => !typeSet.has(type))
         : Array.from(new Set([...prev, ...types]))
     )
-  }
-
-  const toggleType = (type: string) => {
-    toggleTypes([type])
-  }
-
-  const toggleRepairShortcut = () => {
-    setLoading(true)
-    setPage(0)
-    setRepairShortcutSelected((prev) => !prev)
   }
 
   const changeFeedKind = (kind: FeedKind) => {
     setLoading(true)
     setPage(0)
     setFeedKind(kind)
-    setSelectedTypes((prev) => pruneForFeedKind(prev, kind, ALERT_CATEGORIES.bus_stop_equipment.types))
-    if (kind === 'equipment') setRepairShortcutSelected(false)
+    setSelectedTypes((prev) => pruneForFeedKind(prev, kind, equipmentTypes))
   }
-  const showEvents = feedKindShows(feedKind, false)
-  const showEquipment = feedKindShows(feedKind, true)
 
   const clearFilters = () => {
     setLoading(true)
     setPage(0)
+    setModuleFilter(null)
     setSelectedTypes([])
-    setRepairShortcutSelected(false)
     setFeedKind('events')
     setSelectedCameras([])
     setCameraSearch('')
   }
 
   const hasFilters =
-    selectedTypes.length > 0 || repairShortcutSelected || feedKind !== 'events' || selectedCameras.length > 0 || !!cameraSearch
-  const onlineCameras = cameras.filter((c) => c.status === "online")
+    !!sourceModule || selectedTypes.length > 0 || (equipmentTypes.length > 0 && feedKind !== 'events') || selectedCameras.length > 0 || !!cameraSearch
   const demoAlerts = useMemo<Alert[]>(() => {
+    const onlineCameras = cameras.filter(camera => camera.status === "online")
     const resolveCameraIndex = (module: DemoAlertSeed["module"]) => {
       return (
         onlineCameras.find((camera) => camera.module === module)?.cameraIndex ??
@@ -1003,7 +944,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
     }
 
     return DEMO_ALERT_SEEDS
-      .filter((seed) => (seed.module === "parks" ? hasParks : hasTransport))
+      .filter((seed) => modules.includes(seed.module))
       .map((seed) => {
         const timestamp = new Date(
           DEMO_ALERT_BASE_TIME - seed.minutesAgo * 60 * 1000
@@ -1024,7 +965,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           camera_index: resolveCameraIndex(seed.module),
         }
       })
-  }, [cameras, hasParks, hasTransport, onlineCameras])
+  }, [cameras, modules])
   const filteredDemoAlerts = useMemo(
     () =>
       demoAlerts.filter((alert) => {
@@ -1039,7 +980,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
         } catch { /* Invalid period has no results. */ }
         return typeMatches && cameraMatches && periodMatches && (!sourceModule || alert.module_name === sourceModule)
       }),
-    [demoAlerts, sourceModule, requestTypes, effectiveCameras, period.from, period.to, period.start, period.end]
+    [demoAlerts, sourceModule, requestTypes, effectiveCameras, period]
   )
   const visibleAlerts = useMemo(
     () => [...alerts, ...(page === 0 ? filteredDemoAlerts : [])],
@@ -1072,319 +1013,45 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           </div>
         </div>
         <CardContent className="space-y-4 pt-0">
-          {hasStops && (
+          {equipmentTypes.length > 0 && (
             <>
               <FeedKindToggle value={feedKind} onChange={changeFeedKind} />
               <Separator />
             </>
           )}
 
-          {hasRoads && showEvents && (
-            <>
-              {/* Спецтехника */}
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <Truck className="h-4 w-4 text-blue-400" />
-                  Спецтехника
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.equipment.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || Snowflake
-                    const isSelected = selectedTypes.includes(type)
-                    return (
+          {groups.map(({ key, label, types, shortcut }) => {
+            const { Icon, color } = categoryStyles[key]
+            const buttons = buildAlertTypeFilterButtons(types, Icon)
+            if (shortcut?.types.length) buttons.push({ ...shortcut, Icon: categoryStyles[shortcut.key].Icon })
+            return (
+              <div key={key} className="space-y-4">
+                <div>
+                  <div className={"text-sm font-medium mb-2 flex items-center gap-2 " + color}>
+                    <Icon className="h-4 w-4" />
+                    {label}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {buttons.map((button) => (
                       <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
+                        key={button.key}
+                        variant={button.types.every(type => selectedTypes.includes(type)) ? "default" : "outline"}
                         size="sm"
                         className="gap-2"
-                        onClick={() => toggleType(type)}
+                        onClick={() => toggleTypes(button.types)}
                       >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
+                        <button.Icon className="h-3.5 w-3.5" />
+                        {button.label}
                       </Button>
-                    )
-                  })}
-                  <Button
-                    variant={repairShortcutSelected ? "default" : "outline"}
-                    size="sm"
-                    className="gap-2"
-                    onClick={toggleRepairShortcut}
-                  >
-                    <Wrench className="h-3.5 w-3.5" />
-                    Ремонтная техника
-                  </Button>
+                    ))}
+                  </div>
                 </div>
+                <Separator />
               </div>
-
-              <Separator />
-
-              {/* Ремонт */}
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <Wrench className="h-4 w-4 text-orange-400" />
-                  Ремонт
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.repair.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || Snowflake
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Уборка */}
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-cyan-400" />
-                  Уборка
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.cleaning.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || Snowflake
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </>
-          )}
-
-          {hasShore && showEvents && (
-            <>
-              {/* Охрана периметра */}
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-amber-500" />
-                  Охрана периметра
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.shore_security.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || Snowflake
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-
-              {/* Безопасность людей */}
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <LifeBuoy className="h-4 w-4 text-red-500" />
-                  Безопасность людей
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.shore_safety.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || Snowflake
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </>
-          )}
-
-          {hasParks && showEvents && (
-            <>
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <ShieldAlert className="h-4 w-4 text-emerald-400" />
-                  Безопасный парк
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.park_monitoring.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || ShieldAlert
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </>
-          )}
-
-          {hasTransport && showEvents && (
-            <>
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <BusFront className="h-4 w-4 text-sky-400" />
-                  Контроль транспорта
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.transport_monitoring.types.map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || BusFront
-                    const isSelected = selectedTypes.includes(type)
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleType(type)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </>
-          )}
-
-          {showEvents && [
-            { visible: hasMemorials, category: ALERT_CATEGORIES.memorials, GroupIcon: Landmark },
-            { visible: hasStops, category: ALERT_CATEGORIES.bus_stop_monitoring, GroupIcon: BusFront },
-          ].map(({ visible, category, GroupIcon }) => visible && (
-            <div key={category.label} className="space-y-4">
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <GroupIcon className="h-4 w-4 text-amber-400" />
-                  {category.label}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {buildAlertTypeFilterButtons(category.types, GroupIcon).map((filter) => {
-                    const isSelected = filter.types.some((type) => selectedTypes.includes(type))
-                    const Icon = filter.Icon
-
-                    return (
-                      <Button
-                        key={filter.key}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleTypes(filter.types)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {filter.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </div>
-          ))}
-
-          {hasStops && showEquipment && (
-            <>
-              <div>
-                <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <Cctv className="h-4 w-4 text-red-400" />
-                  Оборудование остановок
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {ALERT_CATEGORIES.bus_stop_equipment.types.filter((type) => type !== CAMERA_ONLINE).map((type) => {
-                    const config = ALERT_TYPE_CONFIG[type]
-                    if (!config) return null
-                    const Icon = alertIcons[type] || CameraIcon
-                    // Одна кнопка на отключение: «снова в сети» входит в него.
-                    const types = type === CAMERA_OFFLINE ? [CAMERA_OFFLINE, CAMERA_ONLINE] : [type]
-                    const isSelected = types.some((item) => selectedTypes.includes(item))
-                    return (
-                      <Button
-                        key={type}
-                        variant={isSelected ? "default" : "outline"}
-                        size="sm"
-                        className="gap-2"
-                        onClick={() => toggleTypes(types)}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                        {config.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <Separator />
-            </>
-          )}
+            )
+          })}
 
           <CameraPlaceFilter places={places}
-            directoryTitle={hasMemorials ? "Места установки камер" : undefined}
-            searchPlaceholder={hasMemorials ? "Название места, адрес или ракурс" : undefined}
             query={cameraSearch} selected={selectedCameras}
             onQueryChange={value => { setPage(0); setCameraSearch(value) }}
             onSelectionChange={value => { setPage(0); setSelectedCameras(value) }} />
@@ -1417,7 +1084,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Bell className="h-12 w-12 text-muted-foreground mb-4" />
             <p className="text-muted-foreground">
-              {sourceModule === "memorials" ? "За выбранный период нет событий по мемориалу" : "Нет уведомлений"}
+              Нет уведомлений
             </p>
             {hasFilters && (
               <Button variant="link" size="sm" onClick={clearFilters}>
@@ -1432,7 +1099,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           <div className="hidden md:grid md:grid-cols-12 gap-4 px-4 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
             <div className="col-span-2">Время</div>
             <div className="col-span-2">Тип</div>
-            <div className="col-span-2">{hasMemorials ? "Место" : "Остановка"}</div>
+            <div className="col-span-2">Место</div>
             <div className="col-span-4">Сообщение</div>
             <div className="col-span-1">Точность</div>
             <div className="col-span-1"></div>
@@ -1456,7 +1123,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
               alert.camera_index === selectedCameras[0] ||
               (Math.max(alert.camera_index, selectedCameras[0]) >= 10000 && Math.abs(alert.camera_index - selectedCameras[0]) === 10000)
             )
-            const stopMapHref = alert.module_name !== "memorials" && !demoAlert && !outageList
+            const stopMapHref = alert.module_name === "stops" && !demoAlert && !outageList
               ? alertStopMapHref(
                   {
                     cameraIndex: alert.camera_index,
@@ -1527,16 +1194,16 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
                         className={`max-w-full gap-1.5 overflow-hidden ${config.color}`}
                       >
                         <Icon className="h-3 w-3" />
-                        <span className={alert.module_name === "memorials" ? "whitespace-normal" : "truncate"}>{config.label}</span>
+                        <span className="whitespace-normal">{config.label}</span>
                       </Badge>
                     </div>
 
                     <div className="md:col-span-2 min-w-0 text-sm">
                       <div className="flex items-center gap-1.5 text-muted-foreground md:hidden">
-                        {alert.module_name === "memorials" ? <Landmark className="h-4 w-4" /> : <BusFront className="h-4 w-4" />}
-                        <span>{alert.module_name === "memorials" ? "Место" : "Остановка"}</span>
+                        <MapPin className="h-4 w-4" />
+                        <span>Место</span>
                       </div>
-                      <div className={alert.module_name === "memorials" ? "font-medium" : "font-medium truncate"}>
+                      <div className="font-medium break-words">
                         {stopDisplay.label}
                       </div>
                       <div className="text-xs text-muted-foreground truncate">
@@ -1803,7 +1470,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
                           )}
                           <div>
                             <div className="text-muted-foreground">
-                              Остановка
+                              Место
                             </div>
                             <div className="font-medium">
                               {stopDisplay.label}
@@ -2080,7 +1747,7 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
             </>
           )}
 
-          <CameraPlaceFilter places={stopPlaces} query={stopSearch} selected={selectedStops}
+          <CameraPlaceFilter places={stopPlaces} searchPlaceholder="Остановка, улица или номер остановки" query={stopSearch} selected={selectedStops}
             directoryTitle="Остановки" directoryDescription="Отметьте нужные остановки — в списке останутся события только их датчиков."
             onQueryChange={value => { setPage(0); setStopSearch(value) }}
             onSelectionChange={value => { setPage(0); setSelectedStops(value) }} />

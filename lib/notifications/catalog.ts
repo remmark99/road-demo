@@ -9,7 +9,7 @@ export interface NotificationEventTypeOption {
   label: string
 }
 
-const MODULE_LABELS: Record<string, string> = {
+export const MODULE_LABELS: Record<string, string> = {
   roads: "Состояние дорог",
   shore: "Безопасный берег",
   memorials: "Мемориалы",

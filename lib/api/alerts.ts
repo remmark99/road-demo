@@ -122,7 +122,7 @@ async function loadfetchAlerts(options: FetchAlertsOptions): Promise<AlertsResul
     if (cameraIndexes && cameraIndexes.length > 0) {
         const indexes = cameraIndexes.filter(index => Number.isSafeInteger(index) && index >= 0)
         if (!indexes.length) return { alerts: [], total: 0, hasMore: false }
-        const stopAliases = moduleName === 'memorials' ? [] : indexes.filter(index => index >= 10000).map(index => index - 10000)
+        const stopAliases = moduleName && moduleName !== 'stops' ? [] : indexes.filter(index => index >= 10000).map(index => index - 10000)
         query = stopAliases.length
             ? query.or(`camera_index.in.(${indexes.join(',')}),and(module_name.eq.stops,camera_index.in.(${stopAliases.join(',')}))`)
             : query.in('camera_index', indexes)
@@ -242,18 +242,24 @@ export type AlertCategory =
     | 'bus_stop_monitoring'
     | 'bus_stop_equipment'
 
-export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: string[] }> = {
+export const ALERT_CATEGORIES: Record<AlertCategory, {
+    label: string
+    types: string[]
+    equipment?: boolean
+    shortcut?: { category: AlertCategory; label: string }
+}> = {
     equipment: {
         label: 'Спецтехника',
+        shortcut: { category: 'repair', label: 'Ремонтная техника' },
         types: ['snowplow']
-    },
-    cleaning: {
-        label: 'Уборка',
-        types: ['snow_slush', 'snow_windrow', 'snow_pile', 'puddle', 'dirt']
     },
     repair: {
         label: 'Ремонт',
         types: ['open_manhole', 'tilted_sign', 'dirty_sign', 'broken_light', 'worn_marking', 'pothole']
+    },
+    cleaning: {
+        label: 'Уборка',
+        types: ['snow_slush', 'snow_windrow', 'snow_pile', 'puddle', 'dirt']
     },
     shore_security: {
         label: 'Охрана периметра',
@@ -306,6 +312,7 @@ export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: str
     // остановок не должна их считать.
     bus_stop_equipment: {
         label: 'Оборудование остановок',
+        equipment: true,
         types: ['camera_offline', 'camera_online']
     }
 }

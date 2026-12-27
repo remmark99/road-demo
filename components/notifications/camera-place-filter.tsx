@@ -8,8 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { searchCameraPlaces, selectCameraPlaceRange, type CameraPlace } from '@/lib/notifications/feed-filters'
 
 export function CameraPlaceFilter({ places, query, selected, onQueryChange, onSelectionChange,
-  searchPlaceholder = 'Остановка, улица или номер остановки',
-  directoryTitle = 'Остановки и места установки камер',
+  searchPlaceholder = 'Название места, адрес или ракурс',
+  directoryTitle = 'Места установки камер',
   directoryDescription = 'Отметьте нужные места — в списке останутся события только с этих камер.',
 }: {
   places: CameraPlace[]; query: string; selected: number[]; onQueryChange: (value: string) => void; onSelectionChange: (value: number[]) => void

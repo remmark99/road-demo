@@ -227,3 +227,47 @@ test('memorial-only feed queries the two real incident types and the original ca
   assert.ok(calls.some(([f,k,v]) => f==='in' && k==='camera_index' && v[0]===300001))
   assert.ok(calls.some(([f,k,v]) => f==='in' && k==='alert_type' && v===types))
 })
+
+const { cameraFeed } = load('lib/notifications/camera-feed.ts', {'../supabase': {}})
+
+test('each camera module exposes only its own groups, even with a stale equipment filter', () => {
+  const cases = {
+    roads: ['equipment', 'repair', 'cleaning'],
+    shore: ['shore_security', 'shore_safety'],
+    parks: ['park_monitoring'],
+    transport: ['transport_monitoring'],
+    memorials: ['memorials'],
+    stops: ['bus_stop_monitoring', 'bus_stop_equipment'],
+    asr: [],
+  }
+  for (const [module, keys] of Object.entries(cases)) {
+    const { groups, feedTypes, equipmentTypes } = cameraFeed([module], 'all', [])
+    assert.deepEqual(groups.map(group => group.key), keys)
+    assert.deepEqual(feedTypes, groups.flatMap(group => group.types))
+    if (!equipmentTypes.length) {
+      assert.deepEqual(cameraFeed([module], 'equipment', ['camera_offline']).feedTypes, feedTypes)
+    }
+  }
+  assert.deepEqual(cameraFeed([], 'events', ['smoking']).feedTypes, [])
+})
+
+test('changing active modules drops inaccessible filters and keeps the remaining selection', () => {
+  const modules = ['stops', 'memorials']
+  const selected = ['memorial_intrusion', 'smoking', 'pothole']
+  assert.deepEqual(cameraFeed(modules, 'events', selected).feedTypes, ['memorial_intrusion', 'smoking'])
+  assert.deepEqual(cameraFeed(modules, 'equipment', selected).feedTypes, ['camera_offline', 'camera_online'])
+  assert.deepEqual(cameraFeed(['stops'], 'events', selected).feedTypes, ['smoking'])
+  const { groups } = cameraFeed(['roads', ...modules], 'events', [])
+  assert.deepEqual(groups.find(g => g.key === 'equipment').shortcut.types, groups.find(g => g.key === 'repair').types)
+})
+
+test('a link scopes the feed to an active module until reset', () => {
+  const modules = ['stops', 'shore']
+  const scoped = cameraFeed(modules, 'events', [], 'shore')
+  assert.equal(scoped.sourceModule, 'shore')
+  assert.ok(scoped.feedTypes.includes('line_cross'))
+  assert.ok(!scoped.feedTypes.includes('smoking'))
+  const reset = cameraFeed(modules, 'events', [], null)
+  assert.ok(reset.feedTypes.includes('smoking'))
+  assert.deepEqual(cameraFeed(modules, 'events', [], 'roads'), reset)
+})
