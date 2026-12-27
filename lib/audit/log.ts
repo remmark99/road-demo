@@ -10,10 +10,11 @@ export type AuditAction =
     | 'user.password_reset'
     | 'setting.update'
     | 'setting.reset'
+    | 'stop.activation'
 
 export type AuditEntry = {
     action: AuditAction
-    objectType: 'user' | 'setting'
+    objectType: 'user' | 'setting' | 'stop'
     objectId?: string | null
     objectLabel?: string | null
     details?: Record<string, unknown>

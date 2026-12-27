@@ -1,0 +1,2 @@
+sql/batch_stop_scope.*.sql text eol=lf
+sql/signed_stop_scope.sql text eol=lf

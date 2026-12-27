@@ -1,13 +1,14 @@
 import type { ActivationSnapshot } from '@/lib/live-stop-scope'
 import type { BusStopProperties } from './bus-stops'
 
-export type StopDirectoryEntry = Pick<BusStopProperties, 'id' | 'name'>
+export type StopDirectoryEntry = Pick<BusStopProperties, 'id' | 'name' | 'address'> & { equipped: boolean }
 export type StopActivationState = {
     state: 'scoped'
     enforced: true
     max_active_stops: number
     activation: ActivationSnapshot
 }
+
 
 export const STOP_ACTIVATION_REFRESH_MS = 4000
 const scopeUrl = '/api/license/stop-scope'
@@ -26,7 +27,8 @@ export async function fetchStopDirectoryEntries(signal: AbortSignal): Promise<St
     const message = 'Не удалось загрузить список остановок.'
     const data = await readJson('/api/admin/stops', signal, message)
     if (!Array.isArray(data?.stops) || !data.stops.every((stop: StopDirectoryEntry | null) =>
-        Number.isSafeInteger(stop?.id) && (stop?.name === null || typeof stop?.name === 'string'))) throw new Error(message)
+        Number.isSafeInteger(stop?.id) && (stop?.name === null || typeof stop?.name === 'string') &&
+        (stop?.address === null || typeof stop?.address === 'string') && typeof stop?.equipped === 'boolean')) throw new Error(message)
     return data.stops
 }
 
@@ -35,23 +37,23 @@ export async function fetchStopActivationState(signal: AbortSignal): Promise<Sto
     const data = await readJson(scopeUrl, signal, message)
     const activation = data?.activation
     // Ответ для карты содержит только признак outside и не подходит для переключения остановок.
-    if (data?.state !== 'scoped' || data.enforced !== true || !Number.isInteger(data.max_active_stops) ||
-        !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every(Number.isSafeInteger) ||
+    if (data?.state !== 'scoped' || data.enforced !== true || !Number.isSafeInteger(data.max_active_stops) || data.max_active_stops < 1 ||
+        !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every((id: number) => Number.isSafeInteger(id) && id > 0) ||
+        activation.active_stop_ids.length > data.max_active_stops || new Set(activation.active_stop_ids).size !== activation.active_stop_ids.length ||
         typeof activation.draining !== 'boolean' || typeof activation.digest !== 'string' || !activation.digest ||
-        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_id === null || Number.isSafeInteger(activation.pending_stop_id))) {
+        !Number.isSafeInteger(activation.revision) || activation.revision < 1 || !(activation.pending_stop_id === null || (activation.draining && Number.isSafeInteger(activation.pending_stop_id)))) {
         throw new Error(message)
     }
     return data
 }
 
-export async function changeStopActivation(state: StopActivationState, id: number, signal: AbortSignal): Promise<void> {
-    const { digest, revision, active_stop_ids } = state.activation
-    const remove = active_stop_ids.includes(id)
+export async function changeStopActivation(state: StopActivationState, remove_ids: number[], add_ids: number[], signal: AbortSignal): Promise<void> {
+    const { digest, revision } = state.activation
     // Отправляем показанную ревизию один раз: после конфликта состав нужно прочитать заново.
     let response: Response
     try {
         response = await fetch(scopeUrl, { method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ digest, revision, remove_id: remove ? id : null, add_id: remove ? null : id }) })
+            body: JSON.stringify({ digest, revision, remove_ids, add_ids }) })
     } catch {
         signal.throwIfAborted()
         throw new Error('Нет подтверждения изменения от сервера.')

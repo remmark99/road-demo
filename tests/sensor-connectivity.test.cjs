@@ -1,10 +1,10 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs'), path = require('node:path'), ts = require('typescript')
-function load(file) {
+function load(file, sessionRequest = (_key, _ttl, fn) => fn()) {
  const absolute = path.resolve(__dirname, '..', file), module = { exports: {} }
  const code = ts.transpileModule(fs.readFileSync(absolute, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
- new Function('require', 'module', 'exports', code)(id => id === '../request-cache' ? { sessionRequest: (_key, _ttl, fn) => fn() } : id.startsWith('.') ? load(path.relative(path.resolve(__dirname, '..'), path.resolve(path.dirname(absolute), id + '.ts'))) : require(id), module, module.exports)
+ new Function('require', 'module', 'exports', code)(id => id === '../request-cache' ? { sessionRequest } : id.startsWith('.') ? load(path.relative(path.resolve(__dirname, '..'), path.resolve(path.dirname(absolute), id + '.ts')), sessionRequest) : require(id), module, module.exports)
  return module.exports
 }
 const { buildStopActivity } = load('lib/api/stop-activity.ts')
@@ -31,8 +31,38 @@ test('failed activity fetch preserves geometry without claiming offline', async 
   assert.equal(result.features[0].properties.sensor_data.activity_status, 'unknown')
  } finally { global.fetch = originalFetch; console.error = error }
 })
+test('forced map refresh bypasses warm activity but reuses geometry', async t => {
+ const cache = new Map(), requests = []
+ let current = { 151: { has_controller: true, activity_status: 'active', sensors_online: true } }
+ t.mock.method(global, 'fetch', async url => {
+   requests.push(url)
+   return Response.json(url === '/api/bus-stops' ? { type: 'FeatureCollection', features: [{ properties: { id: 151 } }] } : { stops: current })
+ })
+ const api = load('lib/api/bus-stops.ts', (key, ttl, fn, force) => {
+   if (force || !cache.has(key)) cache.set(key, fn())
+   return cache.get(key)
+ })
+ assert.equal((await api.fetchBusStopsGeoJSON()).features[0].properties.sensor_data.sensors_online, true)
+ current = {}
+ assert.equal((await api.fetchBusStopsGeoJSON(true)).features[0].properties.sensor_data.activity_status, 'unknown')
+ assert.equal((await api.fetchBusStopsGeoJSON()).features[0].properties.sensor_data.activity_status, 'unknown')
+ assert.equal(requests.filter(url => url === '/api/bus-stops').length, 1)
+})
 const now = Date.parse('2026-11-16T06:00:00Z'), windowMs = 90_000
 const at = age => new Date(now - age).toISOString()
+test('explicit outside differs from a missing row with identical inventory', async t => {
+ const features = [1, 2].map(id => ({properties:{id, sensor_data:{has_controller:true}}}))
+ t.mock.method(global, 'fetch', async url => Response.json(url === '/api/bus-stops' ? {features} : {stops:{}, outside:[1]}))
+ const result = toSensorsOnlyStops(await fetchBusStopsGeoJSON())
+ assert.deepEqual(result.features.map(f => f.properties.sensor_data.activity_status), ['outside','unknown'])
+})
+test('waiting for first data differs from stale evidence and confirmed outage', () => {
+ const get = (stop, extra = {}) => activity(stop, [], {sensorRows:[], ...extra})
+ assert.equal(get({}).activity_status, 'waiting')
+ assert.equal(get({last_ok_at:at(100000)}).activity_status, 'inactive')
+ assert.equal(get({}, {controllerOutageIds:[151]}).activity_status, 'inactive')
+ assert.equal(get({}, {cameraRows:[{bus_stop_id:151,status:'offline',last_seen_at:at(100000)}]}).last_data_at, at(100000))
+})
 function activity(stop = {}, equipmentRows = [], extra = {}) {
  return buildStopActivity({ busStops: [{ id: 151, has_controller: true, ...stop }], sensorRows: [{ bus_stop_id: 151, element: 13, category: 'temperature', alarm: 'normal', updated_at: at(0) }], cameraRows: [], equipmentRows, windowMs, now, ...extra })['151']
 }
@@ -62,11 +92,13 @@ test('unknown sensor history survives live activity conversion', () => {
  assert.equal(sd.cameras_history_known, false)
  assert.equal(toSensorsOnlyStops({ type: 'FeatureCollection', features: [{ properties: { id: 1, sensor_data: sd } }] }).features[0].properties.sensor_data.activity_status, 'unknown')
 })
-test('unknown popup never labels sensors offline or stop unequipped', () => {
- const source = fs.readFileSync(path.resolve(__dirname, '../components/map/surgut-map.tsx'), 'utf8')
- assert.match(source, /props\.activity_status === 'unknown' \? 'Нет данных' : props\.has_equipment === false \? 'Без оборудования'/)
- const modal = fs.readFileSync(path.resolve(__dirname, '../components/map/bus-stop-modal.tsx'), 'utf8')
- assert.match(modal, /!hasEquipment && activityStatus !== "unknown"/)
+test('last measurement is the latest valid reading, not the last poll or camera heartbeat', () => {
+ const { mapStopPresentation } = load('lib/map-stop-presentation.ts')
+ const sensorRows = [at(9000), at(-1), 'invalid', at(3000)].map(updated_at => ({bus_stop_id:151, updated_at}))
+ const get = sensorRows => activity({last_ping_at:at(0)}, [], {sensorRows, cameraRows:[{bus_stop_id:151,last_seen_at:at(0)}]})
+ assert.match(mapStopPresentation(get(sensorRows)).timestamp, /10:59:57/)
+ assert.equal(mapStopPresentation(get([])).timestamp, 'Нет данных')
+ assert.equal(mapStopPresentation().label, 'Нет данных')
 })
 test('modal telemetry effect depends on stop identity, not changing live properties', () => {
  const source = fs.readFileSync(path.resolve(__dirname, '../components/map/bus-stop-modal.tsx'), 'utf8')

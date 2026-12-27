@@ -321,3 +321,17 @@ test('audit-log Excel export produces a valid .xlsx workbook containing formatte
   assert.match(sheetXml, /Сброс к \.env/)
   assert.match(sheetXml, /Остановочные павильоны/)
 })
+
+test('stop audit shows actual changes, both rosters and pending admissions', async () => {
+  const h = loadHarness()
+  assert.equal((await h.getList('?objectType=stop&action=stop.activation')).status, 200)
+  const change = h.present.formatAuditChange({
+    action: 'stop.activation', object_type: 'stop', result: 'success',
+    details: { enabled: [], disabled: [162],
+      before: { revision: 1, active_stop_ids: [1, 162] },
+      after: { revision: 2, active_stop_ids: [1], pending_stop_id: 3 } },
+  })
+  assert.match(change.summary, /Отключены — 162. Включены — нет/)
+  assert.match(change.before, /1, 162/)
+  assert.match(change.after, /Ожидает включения №3/)
+})
