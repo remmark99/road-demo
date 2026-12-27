@@ -14,6 +14,7 @@ export {
 
 export interface FetchAlertsOptions {
     moduleName?: string
+    throwOnError?: boolean
     countExact?: boolean
     fromInclusive?: string
     toExclusive?: string
@@ -122,7 +123,7 @@ async function loadfetchAlerts(options: FetchAlertsOptions): Promise<AlertsResul
     if (cameraIndexes && cameraIndexes.length > 0) {
         const indexes = cameraIndexes.filter(index => Number.isSafeInteger(index) && index >= 0)
         if (!indexes.length) return { alerts: [], total: 0, hasMore: false }
-        const stopAliases = moduleName && moduleName !== 'stops' ? [] : indexes.filter(index => index >= 10000).map(index => index - 10000)
+        const stopAliases = indexes.filter(index => index >= 10000).map(index => index - 10000)
         query = stopAliases.length
             ? query.or(`camera_index.in.(${indexes.join(',')}),and(module_name.eq.stops,camera_index.in.(${stopAliases.join(',')}))`)
             : query.in('camera_index', indexes)
@@ -131,6 +132,7 @@ async function loadfetchAlerts(options: FetchAlertsOptions): Promise<AlertsResul
     const { data, error, count } = await query
 
     if (error) {
+        if (options.throwOnError) throw error
         console.error('Error fetching alerts:', error)
         return { alerts: [], total: 0, hasMore: false }
     }

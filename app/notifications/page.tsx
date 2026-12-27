@@ -50,6 +50,7 @@ import {
   INCIDENT_CATEGORY_ALIASES,
   type ControllerAlert,
 } from "@/lib/api/controller-alerts"
+import { getAvailableNotificationEventTypes } from "@/lib/notifications/catalog"
 import { cameraFeed } from "@/lib/notifications/camera-feed"
 import { controllerKindFilter, feedKindShows, pruneForFeedKind, type FeedKind } from "@/lib/notifications/feed-kind"
 import { FeedKindToggle } from "@/components/notifications/feed-kind-toggle"
@@ -190,6 +191,12 @@ type AlertTypeFilterButton = {
   types: string[]
   label: string
   Icon: LucideIcon
+  shortcut?: boolean
+}
+
+function isFilterSelected(button: AlertTypeFilterButton, selected: string[]) {
+  const includes = (type: string) => selected.includes(type)
+  return button.shortcut ? button.types.every(includes) : button.types.some(includes)
 }
 
 function isTrashOverflowType(type: string) {
@@ -522,10 +529,16 @@ function getAlertLocationId(alert: Alert) {
   return null
 }
 
-function getAlertStopDisplay(alert: Alert) {
-  if (alert.module_name !== "stops") {
-    return { label: alert.source_video || "Место не указано", detail: alert.camera_index == null ? "" : `Камера ${alert.camera_index}` }
+function getAlertPlace(alert: Alert, place?: CameraPlace) {
+  if (place) return place
+  if (alert.module_name === "stops") return getAlertStopDisplay(alert)
+  return {
+    label: alert.source_video || "Место не указано",
+    detail: alert.camera_index == null ? "" : `Камера ${alert.camera_index}`,
   }
+}
+
+function getAlertStopDisplay(alert: Alert) {
   // Массовое отключение оборудования: одно уведомление на много остановок.
   if (getMetadataString(alert.metadata, ["scope"]) === "mass") {
     const stopCount = getMetadataString(alert.metadata, ["stop_count"])
@@ -901,12 +914,13 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
 
   const totalPages = Math.ceil(total / pageSize)
 
-  const toggleTypes = (types: readonly string[]) => {
+  const toggleTypes = (button: AlertTypeFilterButton) => {
+    const { types } = button
     setLoading(true)
     setPage(0)
     const typeSet = new Set(types)
     setSelectedTypes((prev) =>
-      types.every((type) => prev.includes(type))
+      isFilterSelected(button, prev)
         ? prev.filter((type) => !typeSet.has(type))
         : Array.from(new Set([...prev, ...types]))
     )
@@ -1023,7 +1037,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           {groups.map(({ key, label, types, shortcut }) => {
             const { Icon, color } = categoryStyles[key]
             const buttons = buildAlertTypeFilterButtons(types, Icon)
-            if (shortcut?.types.length) buttons.push({ ...shortcut, Icon: categoryStyles[shortcut.key].Icon })
+            if (shortcut?.types.length) buttons.push({ ...shortcut, shortcut: true, Icon: categoryStyles[shortcut.key].Icon })
             return (
               <div key={key} className="space-y-4">
                 <div>
@@ -1035,10 +1049,10 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
                     {buttons.map((button) => (
                       <Button
                         key={button.key}
-                        variant={button.types.every(type => selectedTypes.includes(type)) ? "default" : "outline"}
+                        variant={isFilterSelected(button, selectedTypes) ? "default" : "outline"}
                         size="sm"
                         className="gap-2"
-                        onClick={() => toggleTypes(button.types)}
+                        onClick={() => toggleTypes(button)}
                       >
                         <button.Icon className="h-3.5 w-3.5" />
                         {button.label}
@@ -1118,7 +1132,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
             const outageCameras = alert.alert_type === CAMERA_OFFLINE ? describeOutageCameras(alert, cameraOutages, places) : []
             const outageList = outageCameras.length > 1 ? outageCameras : null
             const stopDisplay = outageList ? outageStopDisplay(outageList)
-              : place ? { label: place.label, detail: place.detail } : getAlertStopDisplay(alert)
+              : getAlertPlace(alert, place)
             const matchesFilteredCamera = selectedCameras.length === 1 && alert.camera_index !== null && (
               alert.camera_index === selectedCameras[0] ||
               (Math.max(alert.camera_index, selectedCameras[0]) >= 10000 && Math.abs(alert.camera_index - selectedCameras[0]) === 10000)
@@ -2024,7 +2038,7 @@ function ControllerAlertsTab({ stopPlaces, period, onPeriodChange, selectedStops
 // ═══════════════════════════════════════════════════════════════════════
 function NotificationsContent() {
   const searchParams = useSearchParams()
-  const { modules, hasModule, loading: modulesLoading } = useModuleAccess()
+  const { modules, loading: modulesLoading } = useModuleAccess()
   const [cameras, setCameras] = useState<Camera[]>([])
   const [stops, setStops] = useState<BusStopProperties[]>([])
   const [period, setPeriod] = useState<NotificationPeriod>(() => ({ from: searchParams.get('from') || '', to: searchParams.get('to') || '', ...(searchParams.get('start') ? {start: searchParams.get('start')!, end: searchParams.get('end') || ''} : {}) }))
@@ -2052,7 +2066,8 @@ function NotificationsContent() {
     return () => { cancelled = true }
   }, [modules, modulesLoading])
 
-  const showStops = hasModule('stops')
+  const showControllers = getAvailableNotificationEventTypes(modules)
+    .some(event => event.source === "controller_alerts")
 
   return (
     <main className="min-h-screen bg-background">
@@ -2072,13 +2087,13 @@ function NotificationsContent() {
           </div>
 
           {/* Tabs */}
-          <Tabs value={showStops ? tab : "camera"} onValueChange={setTab} className="space-y-6">
+          <Tabs value={showControllers ? tab : "camera"} onValueChange={setTab} className="space-y-6">
             <TabsList>
               <TabsTrigger value="camera" className="gap-2">
                 <CameraIcon className="h-4 w-4" />
                 Камеры
               </TabsTrigger>
-              {showStops && (
+              {showControllers && (
                 <TabsTrigger value="controller" className="gap-2">
                   <Activity className="h-4 w-4" />
                   Датчики
@@ -2090,7 +2105,7 @@ function NotificationsContent() {
               <CameraAlertsTab cameras={cameras} stops={stops} places={places} period={period} onPeriodChange={setPeriod} selectedCameras={selectedCameras} onSelectedCamerasChange={selectCameras} />
             </TabsContent>
 
-            {showStops && (
+            {showControllers && (
               <TabsContent value="controller">
                 <ControllerAlertsTab stopPlaces={stopPlaces} period={period} onPeriodChange={setPeriod} selectedStops={selectedStops} onSelectedStopsChange={selectStops} />
               </TabsContent>

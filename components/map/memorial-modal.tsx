@@ -54,35 +54,61 @@ export function MemorialModal({ cameras, onClose }: { cameras: Camera[]; onClose
   )
 }
 
-function MemorialEvents({ cameraIndex }: { cameraIndex: number }) {
+const eventTypes = ALERT_CATEGORIES.memorials.types
+const eventTime = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: "Asia/Yekaterinburg",
+  dateStyle: "short",
+  timeStyle: "short",
+})
+
+async function latestEventTime(cameraIndex: number, type: string) {
+  try {
+    const { alerts } = await fetchAlerts({
+      moduleName: "memorials",
+      types: [type],
+      cameraIndexes: [cameraIndex],
+      limit: 1,
+      throwOnError: true,
+    })
+    const timestamp = alerts[0]?.timestamp
+    return timestamp ? eventTime.format(new Date(timestamp)) : "Нет событий"
+  } catch {
+    return "Недоступно"
+  }
+}
+
+function useLatestEventTimes(cameraIndex: number) {
   const [last, setLast] = useState<Record<string, string>>({})
+
   useEffect(() => {
     let active = true
+    let timer: number
+
     async function refresh() {
-      const pairs = await Promise.all(ALERT_CATEGORIES.memorials.types.map(async type => {
-        const { alerts } = await fetchAlerts({
-          moduleName: "memorials", types: [type], cameraIndexes: [cameraIndex], limit: 1,
-        })
-        const timestamp = alerts[0]?.timestamp
-        return [type, timestamp ? new Date(timestamp).toLocaleString("ru-RU", {
-          timeZone: "Asia/Yekaterinburg", dateStyle: "short", timeStyle: "short",
-        }) : "Нет событий"]
-      }))
-      if (active) setLast(Object.fromEntries(pairs))
+      const times = await Promise.all(eventTypes.map(type => latestEventTime(cameraIndex, type)))
+      if (!active) return
+      setLast(Object.fromEntries(eventTypes.map((type, index) => [type, times[index]])))
+      timer = window.setTimeout(refresh, 30_000)
     }
-    const update = () => refresh().catch(() => {
-      if (active) setLast(Object.fromEntries(ALERT_CATEGORIES.memorials.types.map(type => [type, "Недоступно"])))
-    })
-    void update()
-    const timer = window.setInterval(update, 30000)
-    return () => { active = false; window.clearInterval(timer) }
+
+    refresh()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
   }, [cameraIndex])
+
+  return last
+}
+
+function MemorialEvents({ cameraIndex }: { cameraIndex: number }) {
+  const last = useLatestEventTimes(cameraIndex)
 
   return (
     <div className="space-y-2">
       <h3 className="font-medium">Последние события по времени Сургута</h3>
       <dl className="divide-y rounded-lg border px-4 text-sm">
-        {ALERT_CATEGORIES.memorials.types.map(type => (
+        {eventTypes.map(type => (
           <div key={type} className="flex justify-between gap-3 py-3">
             <dt>
               <Link className="hover:underline" href={`/notifications?module=memorials&camera=${cameraIndex}&type=${type}`}>

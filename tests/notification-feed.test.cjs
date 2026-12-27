@@ -224,7 +224,7 @@ test('memorial-only feed queries the two real incident types and the original ca
   const {calls,promise} = api('lib/api/alerts.ts', {moduleName:'memorials', types, cameraIndexes:[300001]})
   await promise
   assert.ok(calls.some(([f,k,v]) => f==='eq' && k==='module_name' && v==='memorials'))
-  assert.ok(calls.some(([f,k,v]) => f==='in' && k==='camera_index' && v[0]===300001))
+  assert.ok(calls.some(([f,v]) => f==='or' && v==='camera_index.in.(300001),and(module_name.eq.stops,camera_index.in.(290001))'))
   assert.ok(calls.some(([f,k,v]) => f==='in' && k==='alert_type' && v===types))
 })
 
