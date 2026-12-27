@@ -204,3 +204,26 @@ test('stop choice carries between camera and sensor feeds', () => {
   assert.deepEqual(camerasOfStops(places,[10]),[10151,10152])
   assert.deepEqual(camerasOfStops(places,[30]),[])
 })
+
+test('memorial-only feed queries the two real incident types and the original camera index', async () => {
+  const { ALERT_CATEGORIES, ALERT_TYPE_CONFIG, MODULE_MAP } = load('lib/api/alerts.ts', {'../supabase': {}})
+  const { getAvailableNotificationEventTypes } = load('lib/notifications/catalog.ts')
+  const { feedKindTypes } = load('lib/notifications/feed-kind.ts')
+  const options = getAvailableNotificationEventTypes(['memorials'])
+  const types = options.map(o => o.type)
+  assert.deepEqual(types, ['memorial_intrusion', 'memorial_vandalism'])
+  assert.deepEqual(feedKindTypes(ALERT_CATEGORIES.memorials.types, 'events', ALERT_CATEGORIES.bus_stop_equipment.types), types)
+  assert.equal(getAvailableNotificationEventTypes(['stops']).some(o => types.includes(o.type)), false)
+  for (const o of options) {
+    assert.equal(o.label, ALERT_TYPE_CONFIG[o.type].label)
+    assert.equal(MODULE_MAP.memorials, o.moduleLabel)
+    assert.equal(o.key, 'alerts:memorials:' + o.type)
+  }
+  const places = buildCameraPlaces([{module:'memorials',cameraIndex:300001,description:'Сквер',name:'Огонь и стела'}], [])
+  assert.deepEqual(filteredCameraIndexes(places,'стела',[]), [300001])
+  const {calls,promise} = api('lib/api/alerts.ts', {moduleName:'memorials', types, cameraIndexes:[300001]})
+  await promise
+  assert.ok(calls.some(([f,k,v]) => f==='eq' && k==='module_name' && v==='memorials'))
+  assert.ok(calls.some(([f,k,v]) => f==='in' && k==='camera_index' && v[0]===300001))
+  assert.ok(calls.some(([f,k,v]) => f==='in' && k==='alert_type' && v===types))
+})

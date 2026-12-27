@@ -6,6 +6,7 @@ const SURGUT_TIME_ZONE = "Asia/Yekaterinburg"
 const MODULE_LABELS: Record<string, string> = {
   roads: "Состояние дорог",
   shore: "Безопасный берег",
+  memorials: "Мемориалы",
   stops: "Остановки",
   parks: "Безопасный парк",
   transport: "Контроль транспорта",
@@ -91,6 +92,12 @@ export function getEventLink(payload: NotificationEventPayload) {
 
   if (payload.source === "alerts") {
     search.set("alertId", payload.event_id)
+    if (payload.module_name === "memorials") {
+      search.set("module", "memorials")
+      search.set("type", payload.event_type)
+      const camera = positiveInt(payload.camera_index)
+      if (camera) search.set("camera", String(camera))
+    }
     if (isEquipment) search.set("kind", "all")
     if (stopId !== null) search.set("stop", String(stopId))
   } else if (payload.source === "controller_alerts") {

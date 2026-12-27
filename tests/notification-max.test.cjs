@@ -603,3 +603,22 @@ test('MAX image upload handles PhotoTokens and flat tokens, sends image + link, 
     else process.env.APP_BASE_URL = previousBase
   }
 })
+
+test('both memorial notifications use the incident name, direct link and MAX evidence', () => {
+  const { renderEmailEvent, renderMaxEvent, getEventLink } = load('lib/notifications/render.ts')
+  const { shouldAttachMaxImage } = load('lib/notifications/enrich.ts')
+  const previous = process.env.APP_BASE_URL
+  try {
+    process.env.APP_BASE_URL = 'https://test.example'
+    for (const [type,label] of [['memorial_intrusion','Вход за периметр'], ['memorial_vandalism','Возможный вандализм на стеле']]) {
+      const row = {source:'alerts',event_id:'abc',module_name:'memorials',event_type:type,camera_index:300001,timestamp:'2026-12-27T09:05:00Z'}
+      assert.equal(shouldAttachMaxImage(type), true)
+      assert.ok(renderEmailEvent(row).subject.includes('Мемориалы — ' + label))
+      assert.ok(renderMaxEvent(row).includes('Мемориалы — ' + label))
+      assert.equal(getEventLink(row), 'https://test.example/notifications?alertId=abc&module=memorials&type='+type+'&camera=300001')
+    }
+  } finally {
+    if (previous === undefined) delete process.env.APP_BASE_URL
+    else process.env.APP_BASE_URL = previous
+  }
+})

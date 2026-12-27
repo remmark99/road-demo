@@ -8,12 +8,12 @@ DECLARE
 BEGIN
     LOCK TABLE public.cameras IN SHARE ROW EXCLUSIVE MODE;
     FOR view_row IN SELECT * FROM (VALUES
-        (300001, 'Огонь и стела', 'Gagarina_30_4pod_2'),
-        (300002, 'Площадь', 'Gagarina_30_4pod'),
-        (300003, 'Боковой обзор', 'Gagarina_30_6pod')
-    ) AS views(idx, label, stream)
+        (300001, 'Огонь и стела'),
+        (300002, 'Площадь'),
+        (300003, 'Боковой обзор')
+    ) AS views(idx, label)
     LOOP
-        url := 'https://flussonic.tele-plus.ru/' || view_row.stream || '/index.m3u8';
+        url := '/memorial' || view_row.idx::text || '/index.m3u8';
         SELECT * INTO existing FROM public.cameras WHERE camera_index = view_row.idx;
         IF FOUND THEN
             IF existing.module IS DISTINCT FROM 'memorials' OR existing.hls_url IS DISTINCT FROM url

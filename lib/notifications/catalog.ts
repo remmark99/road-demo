@@ -12,6 +12,7 @@ export interface NotificationEventTypeOption {
 const MODULE_LABELS: Record<string, string> = {
   roads: "Состояние дорог",
   shore: "Безопасный берег",
+  memorials: "Мемориалы",
   stops: "Остановки",
   parks: "Безопасный парк",
   transport: "Контроль транспорта",
@@ -68,6 +69,8 @@ export const NOTIFICATION_EVENT_TYPES: readonly NotificationEventTypeOption[] = 
   option("alerts", "transport", "transport_route_deviation", "Отклонение от маршрута"),
   option("alerts", "transport", "transport_wait_overrun", "Превышение ожидания"),
   option("alerts", "transport", "transport_doors_not_opened", "Неоткрытые двери"),
+  option("alerts", "memorials", "memorial_intrusion", "Вход за периметр"),
+  option("alerts", "memorials", "memorial_vandalism", "Возможный вандализм на стеле"),
   option("alerts", "stops", "smoking", "Курение"),
   option("alerts", "stops", "lying_person", "Лежачий человек"),
   option("alerts", "stops", "abandoned_object", "Оставленный предмет"),

@@ -41,12 +41,12 @@ export function buildCameraPlaces(cameras: Camera[], stops: BusStopProperties[])
   const places = new Map<string, CameraPlace>()
   for (const camera of cameras) {
     const stop = camera.busStopId == null ? undefined : byId.get(camera.busStopId)
-    const complex = camera.module === 'stops' || camera.cameraIndex >= 10000
+    const complex = camera.module === 'stops' || (!camera.module && camera.cameraIndex >= 10000)
       ? getStopComplexByCameraIndex(camera.cameraIndex >= 10000 ? camera.cameraIndex - 10000 : camera.cameraIndex) : null
     const key = camera.busStopId != null ? `stop:${camera.busStopId}` : complex ? `location:${complex.locationId}` : `camera:${camera.cameraIndex}`
     const label = stop?.address?.trim() || stop?.name?.trim() || complex?.stopName || camera.description?.trim() || camera.name?.trim() || 'Адрес не указан'
     const number = stop?.short_name?.match(/\d+[-–]\d+/)?.[0] || complex?.locationId
-    const detail = [stop?.name && stop.name !== label ? stop.name : null, number ? `№ ${number}` : null].filter(Boolean).join(' · ')
+    const detail = [camera.module === 'memorials' ? camera.name : null, stop?.name && stop.name !== label ? stop.name : null, number ? `№ ${number}` : null].filter(Boolean).join(' · ')
     const existing = places.get(key)
     if (existing) existing.cameraIndexes.push(camera.cameraIndex)
     else places.set(key, { key, label, detail, cameraIndexes: [camera.cameraIndex] })

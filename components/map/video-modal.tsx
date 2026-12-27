@@ -8,13 +8,15 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
-import { Video, Wifi, WifiOff, Loader2, Bell, Truck, Snowflake, ChevronRight, Clock, Cigarette, PersonStanding, PackageSearch, Dog, Trash2, SprayCan, CameraOff, Camera as CameraIcon } from "lucide-react"
+import { Video, Wifi, WifiOff, Loader2, Bell, Truck, Snowflake, ChevronRight, Clock, Cigarette, PersonStanding, PackageSearch, Dog, Trash2, Footprints, SprayCan, CameraOff, Camera as CameraIcon } from "lucide-react"
 import { connectHls } from "@/lib/video/hls-playback"
 import { connectWhep } from "@/lib/video/whep-playback"
 
 const alertIcons: Record<string, typeof Truck> = {
   snowplow: Truck,
   canny: Snowflake,
+  memorial_intrusion: Footprints,
+  memorial_vandalism: SprayCan,
   smoking: Cigarette,
   lying_person: PersonStanding,
   abandoned_object: PackageSearch,

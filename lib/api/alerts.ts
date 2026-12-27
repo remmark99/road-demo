@@ -122,7 +122,7 @@ async function loadfetchAlerts(options: FetchAlertsOptions): Promise<AlertsResul
     if (cameraIndexes && cameraIndexes.length > 0) {
         const indexes = cameraIndexes.filter(index => Number.isSafeInteger(index) && index >= 0)
         if (!indexes.length) return { alerts: [], total: 0, hasMore: false }
-        const stopAliases = indexes.filter(index => index >= 10000).map(index => index - 10000)
+        const stopAliases = moduleName === 'memorials' ? [] : indexes.filter(index => index >= 10000).map(index => index - 10000)
         query = stopAliases.length
             ? query.or(`camera_index.in.(${indexes.join(',')}),and(module_name.eq.stops,camera_index.in.(${stopAliases.join(',')}))`)
             : query.in('camera_index', indexes)
@@ -238,6 +238,7 @@ export type AlertCategory =
     | 'shore_safety'
     | 'park_monitoring'
     | 'transport_monitoring'
+    | 'memorials'
     | 'bus_stop_monitoring'
     | 'bus_stop_equipment'
 
@@ -283,6 +284,10 @@ export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: str
             'transport_wait_overrun',
             'transport_doors_not_opened'
         ]
+    },
+    memorials: {
+        label: 'Мемориалы',
+        types: ['memorial_intrusion', 'memorial_vandalism']
     },
     bus_stop_monitoring: {
         label: 'Остановочные пункты',
@@ -512,6 +517,18 @@ export const ALERT_TYPE_CONFIG: Record<string, { label: string; icon: string; co
         color: 'text-rose-400 bg-rose-500/20 border-rose-500/30',
         category: 'transport_monitoring'
     },
+    memorial_intrusion: {
+        label: 'Вход за периметр',
+        icon: 'footprints',
+        color: 'text-amber-400 bg-amber-500/20 border-amber-500/30',
+        category: 'memorials'
+    },
+    memorial_vandalism: {
+        label: 'Возможный вандализм на стеле',
+        icon: 'spray-can',
+        color: 'text-fuchsia-400 bg-fuchsia-500/20 border-fuchsia-500/30',
+        category: 'memorials'
+    },
     smoking: {
         label: 'Курение',
         icon: 'cigarette',
@@ -584,5 +601,6 @@ export const MODULE_MAP: Record<string, string> = {
     transport_monitoring: 'Контроль транспорта',
     transport_control: 'Контроль транспорта',
     bus_stop_monitoring: 'Остановочные пункты',
+    memorials: 'Мемориалы',
     stops: 'Остановочные пункты'
 }

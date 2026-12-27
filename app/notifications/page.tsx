@@ -100,6 +100,7 @@ import {
   Baby,
   LifeBuoy,
   Flame,
+  Landmark,
   BusFront,
   DoorClosed,
   DoorOpen,
@@ -172,6 +173,8 @@ const alertIcons: Record<string, LucideIcon> = {
   transport_doors_not_opened: DoorClosed,
   "door-open": DoorOpen,
   open_door: DoorOpen,
+  memorial_intrusion: Footprints,
+  memorial_vandalism: SprayCan,
   smoking: Cigarette,
   lying_person: PersonStanding,
   abandoned_object: PackageSearch,
@@ -505,6 +508,9 @@ function getAlertLocationId(alert: Alert) {
 }
 
 function getAlertStopDisplay(alert: Alert) {
+  if (alert.module_name === "memorials") {
+    return { label: "Вечный огонь", detail: alert.source_video || "" }
+  }
   // Массовое отключение оборудования: одно уведомление на много остановок.
   if (getMetadataString(alert.metadata, ["scope"]) === "mass") {
     const stopCount = getMetadataString(alert.metadata, ["stop_count"])
@@ -630,8 +636,7 @@ function ResultsHeader({
         ) : (
           <>
             Показано:{" "}
-            <span className="font-medium text-foreground">{total}</span>{" "}
-            уведомлений
+            <span className="font-medium text-foreground">{countLabel(total, ["уведомление", "уведомления", "уведомлений"])}</span>
           </>
         )}
       </div>
@@ -764,20 +769,24 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
     const raw = Number(searchParams.get("stop"))
     return Number.isInteger(raw) && raw > 0 ? raw : null
   }, [searchParams])
-  const sourceModule = searchParams.get("module") || undefined
-  const { hasModule } = useModuleAccess()
+  const { hasModule, modules } = useModuleAccess()
+  const sourceModule = modules.length === 1 && modules[0] === "memorials"
+    ? "memorials"
+    : searchParams.get("module") || undefined
   const hasRoads = hasModule("roads")
   const hasShore = hasModule("shore")
   const hasParks = hasModule("parks")
   const hasTransport = hasModule("transport")
   const hasStops = hasModule("stops")
+  const hasMemorials = hasModule("memorials")
 
   const [selectedTypes, setSelectedTypes] = useState<string[]>(querySelectedTypes)
   const [repairShortcutSelected, setRepairShortcutSelected] = useState(false)
-  const [feedKind, setFeedKind] = useState<FeedKind>(() => {
+  const [selectedKind, setFeedKind] = useState<FeedKind>(() => {
     const kind = searchParams.get("kind")
     return kind === "all" || kind === "events" || kind === "equipment" ? kind : "events"
   })
+  const feedKind = hasStops ? selectedKind : 'events'
   const [cameraSearch, setCameraSearch] = useState('')
   const effectiveCameras = useMemo(() => filteredCameraIndexes(places, cameraSearch, selectedCameras), [places, cameraSearch, selectedCameras])
   const [alerts, setAlerts] = useState<Alert[]>([])
@@ -797,15 +806,14 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
   const scrolledToAlert = useRef(false)
   const { lightboxProps, openLightbox } = useMediaLightbox()
   useEffect(() => {
-    // Keep the stops feed fresh even when no episode is currently visible:
-    // the next poll may discover a newly opened lying-person episode.
-    if (!hasStops) return
+    // Refresh even an empty feed so the first incident appears without a reload.
+    if (!hasStops && !hasMemorials) return
     const timer = window.setInterval(
       () => setEpisodeRefreshTick((current) => current + 1),
       LYING_EPISODE_REFRESH_INTERVAL_MS
     )
     return () => window.clearInterval(timer)
-  }, [hasStops])
+  }, [hasStops, hasMemorials])
 
   useEffect(() => {
     if (initialAlertId && !loading && !scrolledToAlert.current) {
@@ -841,6 +849,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
     if (hasTransport) {
       types.push(...ALERT_CATEGORIES.transport_monitoring.types)
     }
+    if (hasMemorials) types.push(...ALERT_CATEGORIES.memorials.types)
     if (hasStops) {
       types.push(
         ...ALERT_CATEGORIES.bus_stop_monitoring.types,
@@ -848,15 +857,15 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
       )
     }
     return types
-  }, [hasParks, hasRoads, hasShore, hasStops, hasTransport])
+  }, [hasMemorials, hasParks, hasRoads, hasShore, hasStops, hasTransport])
 
   const repairTypes = ALERT_CATEGORIES.repair.types
   const effectiveSelectedTypes = useMemo(
     () =>
-      repairShortcutSelected
-        ? Array.from(new Set([...selectedTypes, ...repairTypes]))
-        : selectedTypes,
-    [repairShortcutSelected, repairTypes, selectedTypes]
+      repairShortcutSelected && hasRoads
+        ? Array.from(new Set([...selectedTypes, ...repairTypes])).filter(type => allowedTypes.includes(type))
+        : selectedTypes.filter(type => allowedTypes.includes(type)),
+    [repairShortcutSelected, repairTypes, selectedTypes, allowedTypes, hasRoads]
   )
   const feedTypes = useMemo(
     () =>
@@ -1303,15 +1312,18 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
             </>
           )}
 
-          {hasStops && showEvents && (
-            <>
+          {showEvents && [
+            { visible: hasMemorials, category: ALERT_CATEGORIES.memorials, GroupIcon: Landmark },
+            { visible: hasStops, category: ALERT_CATEGORIES.bus_stop_monitoring, GroupIcon: BusFront },
+          ].map(({ visible, category, GroupIcon }) => visible && (
+            <div key={category.label} className="space-y-4">
               <div>
                 <div className="text-sm font-medium text-foreground mb-2 flex items-center gap-2">
-                  <BusFront className="h-4 w-4 text-amber-400" />
-                  Остановочные пункты
+                  <GroupIcon className="h-4 w-4 text-amber-400" />
+                  {category.label}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {buildAlertTypeFilterButtons(ALERT_CATEGORIES.bus_stop_monitoring.types, BusFront).map((filter) => {
+                  {buildAlertTypeFilterButtons(category.types, GroupIcon).map((filter) => {
                     const isSelected = filter.types.some((type) => selectedTypes.includes(type))
                     const Icon = filter.Icon
 
@@ -1332,8 +1344,8 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
               </div>
 
               <Separator />
-            </>
-          )}
+            </div>
+          ))}
 
           {hasStops && showEquipment && (
             <>
@@ -1370,7 +1382,10 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
             </>
           )}
 
-          <CameraPlaceFilter places={places} query={cameraSearch} selected={selectedCameras}
+          <CameraPlaceFilter places={places}
+            directoryTitle={hasMemorials ? "Места установки камер" : undefined}
+            searchPlaceholder={hasMemorials ? "Название места, адрес или ракурс" : undefined}
+            query={cameraSearch} selected={selectedCameras}
             onQueryChange={value => { setPage(0); setCameraSearch(value) }}
             onSelectionChange={value => { setPage(0); setSelectedCameras(value) }} />
         </CardContent>
@@ -1401,7 +1416,9 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-12">
             <Bell className="h-12 w-12 text-muted-foreground mb-4" />
-            <p className="text-muted-foreground">Нет уведомлений</p>
+            <p className="text-muted-foreground">
+              {sourceModule === "memorials" ? "За выбранный период нет событий по мемориалу" : "Нет уведомлений"}
+            </p>
             {hasFilters && (
               <Button variant="link" size="sm" onClick={clearFilters}>
                 Сбросить фильтры
@@ -1415,7 +1432,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
           <div className="hidden md:grid md:grid-cols-12 gap-4 px-4 py-2 text-xs font-medium text-muted-foreground uppercase tracking-wider">
             <div className="col-span-2">Время</div>
             <div className="col-span-2">Тип</div>
-            <div className="col-span-2">Остановка</div>
+            <div className="col-span-2">{hasMemorials ? "Место" : "Остановка"}</div>
             <div className="col-span-4">Сообщение</div>
             <div className="col-span-1">Точность</div>
             <div className="col-span-1"></div>
@@ -1439,7 +1456,7 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
               alert.camera_index === selectedCameras[0] ||
               (Math.max(alert.camera_index, selectedCameras[0]) >= 10000 && Math.abs(alert.camera_index - selectedCameras[0]) === 10000)
             )
-            const stopMapHref = !demoAlert && !outageList
+            const stopMapHref = alert.module_name !== "memorials" && !demoAlert && !outageList
               ? alertStopMapHref(
                   {
                     cameraIndex: alert.camera_index,
@@ -1510,16 +1527,16 @@ function CameraAlertsTab({ cameras, stops, places, period, onPeriodChange, selec
                         className={`max-w-full gap-1.5 overflow-hidden ${config.color}`}
                       >
                         <Icon className="h-3 w-3" />
-                        <span className="truncate">{config.label}</span>
+                        <span className={alert.module_name === "memorials" ? "whitespace-normal" : "truncate"}>{config.label}</span>
                       </Badge>
                     </div>
 
                     <div className="md:col-span-2 min-w-0 text-sm">
                       <div className="flex items-center gap-1.5 text-muted-foreground md:hidden">
-                        <BusFront className="h-4 w-4" />
-                        <span>Остановка</span>
+                        {alert.module_name === "memorials" ? <Landmark className="h-4 w-4" /> : <BusFront className="h-4 w-4" />}
+                        <span>{alert.module_name === "memorials" ? "Место" : "Остановка"}</span>
                       </div>
-                      <div className="font-medium truncate">
+                      <div className={alert.module_name === "memorials" ? "font-medium" : "font-medium truncate"}>
                         {stopDisplay.label}
                       </div>
                       <div className="text-xs text-muted-foreground truncate">
@@ -2388,7 +2405,7 @@ function NotificationsContent() {
           </div>
 
           {/* Tabs */}
-          <Tabs value={tab} onValueChange={setTab} className="space-y-6">
+          <Tabs value={showStops ? tab : "camera"} onValueChange={setTab} className="space-y-6">
             <TabsList>
               <TabsTrigger value="camera" className="gap-2">
                 <CameraIcon className="h-4 w-4" />
