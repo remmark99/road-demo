@@ -41,23 +41,6 @@ export function filterModulesByLicense(
 }
 
 /**
- * Временный демо-доступ: модули из `LICENSE_DEMO_MODULES` (через запятую) добавляются
- * к модулям подписанной лицензии, пока переменная задана на сервере. Нужен, чтобы
- * показать заказчику непроданные модули без перевыпуска license.key; убирается
- * удалением переменной. Работает только поверх действующей лицензии.
- */
-export function withDemoModules(
-    licenseModules: readonly string[],
-    demoModules: string | undefined,
-): { modules: string[]; demo: string[] } {
-    const licensed = new Set(licenseModules)
-    const demo = Array.from(new Set(
-        (demoModules || '').split(',').map((module) => module.trim()).filter(Boolean),
-    )).filter((module) => !licensed.has(module))
-    return { modules: [...licenseModules, ...demo], demo }
-}
-
-/**
  * Названия модулей: идентификатор → слово, которым модуль называется в лицензии,
  * прайсе, админке и интерфейсе оператора.
  *
@@ -73,6 +56,7 @@ export const MODULE_LABELS: Record<string, string> = {
     shore: 'Безопасный берег',
     transport: 'Общественный транспорт',
     parks: 'Безопасный парк',
+    memorials: 'Мемориалы',
     asr: 'Мониторинг ТКО',
     smoking: 'Курение',
     lying_person: 'Лежащий человек',
@@ -83,8 +67,8 @@ export const MODULE_LABELS: Record<string, string> = {
     stage2_verification: 'Проверка событий',
 }
 
-/** Модули, которые продаются лицензией, в порядке прайс-листа от 01.10.2026. */
-export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr'] as const
+/** Модули, которые продаются лицензией, в порядке отображения. */
+export const LICENSE_MODULES = ['stops', 'roads', 'shore', 'transport', 'parks', 'asr', 'memorials'] as const
 
 export interface ModuleOption {
     id: string

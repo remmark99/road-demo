@@ -29,6 +29,7 @@ import { fetchTkoSitesGeoJSON } from "@/lib/api/tko-sites"
 import { SHORELINE_GEOJSON } from "@/lib/mock/shoreline"
 import type { Camera, RoadStatus, AnchorsGeoJSON, TkoSitesGeoJSON, MapFocusTarget, StopEquipmentClass } from "@/lib/types"
 
+import { MemorialLayer } from "./memorial-layer"
 import { VideoModal } from "./video-modal"
 import { BusStopModal, type SelectedBusStop } from "./bus-stop-modal"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -310,7 +311,10 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   const [mapStyle, setMapStyle] = useState<Awaited<ReturnType<typeof loadMapStyle>> | null>(null)
   const [roadsData, setRoadsData] = useState<RoadsGeoJSON | null>(null)
   const [liveBusStopsData, setBusStopsData] = useState<BusStopsGeoJSON | null>(null)
-  const cameras = useMemo(() => historicalCameras(liveCameras, historySnapshot), [liveCameras, historySnapshot])
+  const memorialCameras = useMemo(() => liveCameras.filter(c => c.module === "memorials"), [liveCameras])
+  const cameras = useMemo(() => historicalCameras(
+    liveCameras.filter(c => c.module !== "memorials"), historySnapshot
+  ), [liveCameras, historySnapshot])
   const busStopsData = useMemo(() => historicalStops(liveBusStopsData, cameras, historySnapshot), [liveBusStopsData, cameras, historySnapshot])
   useEffect(() => { setSelectedBusStop(null); setSelectedCamera(null) }, [historySnapshot])
   const [parksData, setParksData] = useState<any>(null)
@@ -2863,6 +2867,9 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
             )}
           </PopoverContent>
         </Popover>
+        {mapLoaded && city.id === "surgut" && !historySnapshot && !sensorsOnly && hasModule("memorials") && (
+          <MemorialLayer mapRef={map} cameras={memorialCameras} />
+        )}
       </div>
 
       {stopConditionsSlot && stopConditionsBlock && createPortal(stopConditionsBlock, stopConditionsSlot)}

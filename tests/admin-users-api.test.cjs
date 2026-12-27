@@ -397,15 +397,14 @@ test('POST without a modules field still creates the account with an empty set',
     assert.deepEqual(api.writes, [{ role: 'user', modules: [] }])
 })
 
-test('demo modules are assignable because /api/license reports them too', async () => {
-    // LICENSE_DEMO_MODULES расширяет состав лицензии и на витрине, и здесь: иначе
-    // админка предлагала бы модуль, который сервер отказывается выдать.
-    const api = route({ license: CUSTOMER_LICENSE, demoModules: 'roads, parks' })
+test('environment cannot extend signed admin grants', async () => {
+    const api = route({ license: CUSTOMER_LICENSE, demoModules: 'roads,memorials' })
     const response = await api.POST(api.payloadRequest({
-        email: 'new@example.test', password: 'secret1', modules: ['stops', 'roads', 'parks'], role: 'user',
+        email: 'new@example.test', password: 'secret1', modules: ['stops', 'roads', 'memorials'], role: 'user',
     }))
-    assert.equal(response.status, 200)
-    assert.deepEqual(api.writes[0].modules, ['stops', 'roads', 'parks'])
+    assert.equal(response.status, 403)
+    assert.deepEqual(response.body.modules_outside_license, ['roads', 'memorials'])
+    assert.equal(api.writes.length, 0)
 })
 
 // Журнал действий (sql/admin_audit_log.sql): маршруты пишут в него и на успех,

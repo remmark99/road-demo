@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { requireModuleAccess } from '@/lib/module-access'
 import { createNotificationAdminClient } from '@/lib/notifications/admin'
 import { secretsEqual } from '@/lib/notifications/http'
 import { PROTOCOL_VERSIONS, RpcError, handleVectorRpc } from '@/lib/mcp/vector/server'
@@ -28,11 +28,9 @@ async function identify(request: Request) {
     // Сессия браузера — только с этого же сайта: чужая страница не должна читать данные от имени пользователя.
     const origin = request.headers.get('origin')
     if (origin && origin !== new URL(request.url).origin) return null
-    const db = await createClient()
-    const { data: { user }, error } = await db.auth.getUser()
-    if (error || !user) return null
-    const profile = await db.from('profiles').select('role,modules').eq('id', user.id).single()
-    if (profile.error || !profile.data || (profile.data.role !== 'admin' && !profile.data.modules?.includes('stops'))) return null
+    const access = await requireModuleAccess('stops', 'profile-or-admin')
+    if (!access.allowed) return null
+    const { user, db } = access
     return { login: user.email ?? user.id, db }
 }
 

@@ -262,16 +262,16 @@ test('an invalid license offers nothing to assign', async () => {
     assert.doesNotMatch(html, /Остановочные павильоны/)
 })
 
-test('an unreachable license endpoint leaves the full catalogue to the server gate', async () => {
-    // Транзиентный сбой не должен отбирать у админа возможность работать: список
-    // остаётся полным, а отказ придёт от API.
+test('an unreachable license endpoint hides assignable modules', async () => {
     const ui = page({ license: null })
     ui.render()
     await ui.load({ ok: true, data: [] })
     const html = ui.render()
     assert.doesNotMatch(html, /Лицензия разрешает/)
     ui.buttonWithText('Создать пользователя').props.onClick()
-    assert.match(renderToStaticMarkup(ui.openDialog()), /Состояние дорог/)
+    const dialog = renderToStaticMarkup(ui.openDialog())
+    assert.match(dialog, /выдача доступов временно недоступна/)
+    assert.doesNotMatch(dialog, /Состояние дорог|Мемориалы/)
 })
 
 test('a failed delete keeps the dialog open and surfaces the error', async () => {

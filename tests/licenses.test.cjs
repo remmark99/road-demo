@@ -323,3 +323,12 @@ test('legacy detection modules show as price-list modules', () => {
   assert.deepEqual(priceListModules(['roads','busyness','stops']), ['stops','roads'])
   assert.deepEqual(priceListModules(['custom','asr']), ['asr','custom'])
 })
+
+test('Adding memorials keeps the existing stop capacity and term', () => {
+  const { parseLicenseInput } = load('lib/licenses/editor.ts')
+  const result = parseLicenseInput({ customerName: 'Тест', modules: ['stops', 'memorials'],
+    maxActiveStops: 40, expiresOn: '2027-08-07', support: {} }, 'create')
+  assert.deepEqual(result.value.modules, ['stops', 'memorials'])
+  assert.equal(result.value.maxActiveStops, 40)
+  assert.equal(result.value.expiresAt, '2027-08-07T23:59:59Z')
+})
