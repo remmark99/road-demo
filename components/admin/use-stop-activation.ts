@@ -82,16 +82,18 @@ export function useStopActivation() {
     const add = [...selected].filter(id => !activeIds.has(id))
     const dirty = Boolean(remove.length || add.length)
     const locked = !state || saving || state.activation.draining
-    const quotaReached = Boolean(state && selected.size >= state.max_active_stops)
-    function canToggle(stop: StopDirectoryEntry) {
-        return !locked && (selected.has(stop.id) || (!quotaReached && (stop.equipped || activeIds.has(stop.id))))
-    }
-    function toggle(stop: StopDirectoryEntry) {
-        if (!canToggle(stop)) return
+    function stage(stops: StopDirectoryEntry[], enabled: boolean) {
+        if (!state || locked || writing.current || !stops.length) return
         setDraft(prev => {
             const next = new Set(prev ?? activeIds)
-            if (!next.delete(stop.id) && state && next.size < state.max_active_stops) next.add(stop.id)
-            return next
+            for (const stop of stops) {
+                if (enabled) {
+                    if (!stop.equipped && !activeIds.has(stop.id)) return prev
+                    next.add(stop.id)
+                } else next.delete(stop.id)
+            }
+            // Never partially apply a range when the quota is exceeded.
+            return next.size <= state.max_active_stops ? next : prev
         })
     }
     async function apply() {
@@ -113,5 +115,5 @@ export function useStopActivation() {
     }
     function retryLoad() { setError(''); setAttempt(n => n + 1) }
     return { directory: directory.filter(s => s.equipped || activeIds.has(s.id)), state, activeIds, selected,
-        remove, add, dirty, locked, saving, quotaReached, canToggle, toggle, apply, cancel: () => setDraft(null), error, retryLoad }
+        remove, add, dirty, locked, saving, stage, apply, cancel: () => setDraft(null), error, retryLoad }
 }
