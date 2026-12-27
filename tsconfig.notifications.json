@@ -7,6 +7,7 @@
   "include": [
     "next-env.d.ts",
     "app/settings/page.tsx",
+    "app/notifications/page.tsx",
     "app/api/settings/email/route.ts",
     "app/api/settings/notifications/**/*.ts",
     "app/api/webhooks/max/route.ts",

@@ -1,16 +1,7 @@
 import type { NotificationEventPayload } from "./types"
-import { getNotificationEventTypeLabel } from "./catalog"
+import { MODULE_LABELS, getNotificationEventTypeLabel } from "./catalog"
 
 const SURGUT_TIME_ZONE = "Asia/Yekaterinburg"
-
-const MODULE_LABELS: Record<string, string> = {
-  roads: "Состояние дорог",
-  shore: "Безопасный берег",
-  stops: "Остановки",
-  parks: "Безопасный парк",
-  transport: "Контроль транспорта",
-  asr: "Площадки ТКО",
-}
 
 const EQUIPMENT_EVENT_TYPES = new Set([
   "camera_offline",
@@ -91,6 +82,12 @@ export function getEventLink(payload: NotificationEventPayload) {
 
   if (payload.source === "alerts") {
     search.set("alertId", payload.event_id)
+    const camera = positiveInt(payload.camera_index)
+    if (camera && payload.module_name && payload.module_name !== "stops") {
+      search.set("module", payload.module_name)
+      search.set("type", payload.event_type)
+      search.set("camera", String(camera))
+    }
     if (isEquipment) search.set("kind", "all")
     if (stopId !== null) search.set("stop", String(stopId))
   } else if (payload.source === "controller_alerts") {

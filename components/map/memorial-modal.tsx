@@ -1,6 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import Link from "next/link"
+import { ALERT_CATEGORIES, ALERT_TYPE_CONFIG, fetchAlerts } from "@/lib/api/alerts"
 import { Landmark } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
@@ -43,19 +45,80 @@ export function MemorialModal({ cameras, onClose }: { cameras: Camera[]; onClose
             )}
           </TabsContent>
           <TabsContent value="overview" className="space-y-4 pt-2">
-            <div>
-              <h3 className="font-medium">Состояние объекта</h3>
-              <p className="text-sm text-muted-foreground">Автоматический контроль ещё не подключён.</p>
-            </div>
-            <dl className="divide-y rounded-lg border px-4 text-sm">
-              {["Состояние огня", "Периметр постамента", "Поверхность стелы"].map(label =>
-                <div key={label} className="flex justify-between gap-2 py-3">
-                  <dt>{label}</dt><dd className="text-muted-foreground">Нет данных</dd>
-                </div>)}
-            </dl>
+            {cameras[0] && <MemorialEvents cameraIndex={cameras[0].cameraIndex} />}
+            <p className="text-sm text-muted-foreground">Контроль состояния огня пока не подключён.</p>
           </TabsContent>
         </Tabs>
       </DialogContent>
     </Dialog>
+  )
+}
+
+const eventTypes = ALERT_CATEGORIES.memorials.types
+const eventTime = new Intl.DateTimeFormat("ru-RU", {
+  timeZone: "Asia/Yekaterinburg",
+  dateStyle: "short",
+  timeStyle: "short",
+})
+
+async function latestEventTime(cameraIndex: number, type: string) {
+  try {
+    const { alerts } = await fetchAlerts({
+      moduleName: "memorials",
+      types: [type],
+      cameraIndexes: [cameraIndex],
+      limit: 1,
+      throwOnError: true,
+    })
+    const timestamp = alerts[0]?.timestamp
+    return timestamp ? eventTime.format(new Date(timestamp)) : "Нет событий"
+  } catch {
+    return "Недоступно"
+  }
+}
+
+function useLatestEventTimes(cameraIndex: number) {
+  const [last, setLast] = useState<Record<string, string>>({})
+
+  useEffect(() => {
+    let active = true
+    let timer: number
+
+    async function refresh() {
+      const times = await Promise.all(eventTypes.map(type => latestEventTime(cameraIndex, type)))
+      if (!active) return
+      setLast(Object.fromEntries(eventTypes.map((type, index) => [type, times[index]])))
+      timer = window.setTimeout(refresh, 30_000)
+    }
+
+    refresh()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [cameraIndex])
+
+  return last
+}
+
+function MemorialEvents({ cameraIndex }: { cameraIndex: number }) {
+  const last = useLatestEventTimes(cameraIndex)
+
+  return (
+    <div className="space-y-2">
+      <h3 className="font-medium">Последние события по времени Сургута</h3>
+      <dl className="divide-y rounded-lg border px-4 text-sm">
+        {eventTypes.map(type => (
+          <div key={type} className="flex justify-between gap-3 py-3">
+            <dt>
+              <Link className="hover:underline" href={`/notifications?module=memorials&camera=${cameraIndex}&type=${type}`}>
+                {ALERT_TYPE_CONFIG[type].label}
+              </Link>
+            </dt>
+            <dd className="text-muted-foreground">{last[type] ?? "Загрузка…"}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }

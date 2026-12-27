@@ -22,6 +22,8 @@ const MASS_STOP_LIST_LIMIT = 5
  * оценить обстановку (открытая дверь, датчик стекла, бездомные собаки).
  */
 export const MAX_IMAGE_EVENT_TYPES = new Set([
+  "memorial_intrusion",
+  "memorial_vandalism",
   "open_door",
   "dogs_without_people",
   "incident",

@@ -36,6 +36,8 @@ export const RUSSIAN_ALERT_MESSAGES: Record<string, string> = {
   transport_route_deviation: "Автобус отклонился от маршрута",
   transport_wait_overrun: "Автобус превысил допустимое ожидание",
   transport_doors_not_opened: "Автобус не открыл двери на остановке",
+  memorial_intrusion: "Человек в пределах периметра Вечного огня",
+  memorial_vandalism: "На поверхности стелы появилось устойчивое изменение. Проверьте снимок",
   smoking: "Зафиксировано курение",
   lying_person: "Зафиксирован лежачий человек",
   abandoned_object: "Обнаружен оставленный предмет",
