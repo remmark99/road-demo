@@ -312,7 +312,7 @@ export default function AdminPage() {
                     </div>
                 )}
 
-                <Tabs defaultValue="users" className="space-y-6">
+                <Tabs defaultValue="users" className="space-y-6 has-[[data-stop-panel][data-state=active]]:space-y-0">
                     <TabsList>
                         <TabsTrigger value="licenses">Лицензии</TabsTrigger>
                         <TabsTrigger value="users" className="gap-2">
@@ -499,7 +499,7 @@ export default function AdminPage() {
                         </div>
                     </TabsContent>
 
-                    <TabsContent value="stops" className="mt-6">
+                    <TabsContent value="stops" data-stop-panel="" className="mt-2">
                         <StopsTab />
                     </TabsContent>
 
