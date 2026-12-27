@@ -84,6 +84,7 @@ function toGlassStatus(alarm: string | null | undefined): GlassSensorStatus {
 
 export interface StopActivityResponse {
     freshnessMs: number
+    unequipped?: number[]
     outside?: number[]
     stops: Record<string, StopActivityEntry>
 }

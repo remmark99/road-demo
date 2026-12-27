@@ -23,6 +23,10 @@ export function StopsTab() {
             || stopName(a).localeCompare(stopName(b), 'ru') || a.id - b.id)
     const counts = { all: directory.length, active: activeIds.size, inactive: directory.filter(stop => !activeIds.has(stop.id)).length }
 
+    const describe = (ids: number[]) => ids.map(id => {
+        const stop = directory.find(item => item.id === id)
+        return stop ? [`№${id}`, stopName(stop), stop.address].filter(Boolean).join(' · ') : `№${id}`
+    }).join('; ')
     const pending = state?.activation.pending_stop_id
 
     return (
@@ -39,6 +43,13 @@ export function StopsTab() {
                     <p className="text-sm text-muted-foreground">
                         Подключено остановок: {activeIds.size} из {state.max_active_stops}
                     </p>
+                    {dirty && (
+                        <div className="space-y-1 rounded-lg border p-3 text-sm" aria-live="polite">
+                            {remove.length > 0 && <p><strong>Отключить</strong> — {describe(remove)}</p>}
+                            {add.length > 0 && <p><strong>Включить</strong> — {describe(add)}</p>}
+                            {remove.length > 0 && add.length > 0 && <p>Подключение начнётся после общей паузы не менее 30 секунд.</p>}
+                        </div>
+                    )}
                     <div className="flex flex-wrap items-center gap-3">
                         <p aria-live="polite">После применения: {selected.size} из {state.max_active_stops}. Добавить: {add.length} · Убрать: {remove.length}</p>
                         <button type="button" disabled={!dirty || locked} onClick={apply}>Применить</button>
@@ -77,9 +88,9 @@ export function StopsTab() {
                             const connected = activeIds.has(stop.id)
                             return (
                                 <li key={stop.id} className="flex items-center gap-3 py-3">
-                                    <span className="min-w-0 flex-1 break-words font-medium">{name}
+                                    <span className="min-w-0 flex-1 break-words font-medium">{name} <small>№{stop.id}</small>
                                         {stop.address && <small className="block">{stop.address}</small>}
-                                        {!stop.equipped && <small className="block">Без контроллера · только отключение</small>}
+                                        {!stop.equipped && <small className="block">Без оборудования · только отключение</small>}
                                     </span>
                                     <a href={`/?stop=${stop.id}&tab=sensors`} aria-label={`${name}: на карте`}>На карте</a>
                                     <span className="text-sm text-muted-foreground">

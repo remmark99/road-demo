@@ -1,6 +1,6 @@
 import { stopRegister, registerSheets } from '@/lib/exports/stop-register'
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { requireModuleAccess } from '@/lib/module-access'
 import type { EquipmentOutage } from '@/lib/api/equipment'
 import { parseEquipmentPeriod } from '@/lib/exports/equipment-hours'
 import { buildMapInventoryDays, mapCameraIds, mapInventorySheet, mapFaultsSheet, type MapInventoryPoint, type DailySensorEvent } from '@/lib/exports/map-inventory'
@@ -32,13 +32,9 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
 }
 
 export async function GET(request: NextRequest) {
-    const supabase = await createClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) return NextResponse.json({ error: 'Войдите в систему' }, { status: 401 })
-    const { data: profile, error: profileError } = await supabase.from('profiles').select('role,modules').eq('id', user.id).single()
-    if (profileError || !profile || (profile.role !== 'admin' && !profile.modules?.includes('stops'))) {
-        return NextResponse.json({ error: 'Нет доступа к модулю остановок' }, { status: 403 })
-    }
+    const access = await requireModuleAccess('stops', 'profile-or-admin')
+    if (!access.allowed) return access.response
+    const supabase = access.db
     const now = Date.now(), from = request.nextUrl.searchParams.get('from') ?? '', to = request.nextUrl.searchParams.get('to') ?? ''
     let period: { start: number; end: number }
     try { period = parseEquipmentPeriod(from, to, now) }

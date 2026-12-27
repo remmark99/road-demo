@@ -414,6 +414,7 @@ export function AuditLogTab() {
                                 <SelectItem value="all">Все объекты</SelectItem>
                                 <SelectItem value="user">Пользователи</SelectItem>
                                 <SelectItem value="setting">Параметры анализа</SelectItem>
+                                <SelectItem value="stop">Остановки</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>
@@ -535,6 +536,13 @@ export function AuditLogTab() {
                                                 )}
                                             </td>
                                             <td className="px-4 py-3 max-w-[380px]">
+                                                {row.action === 'stop.activation' ? (
+                                                    <details className="text-xs leading-relaxed">
+                                                        <summary className="cursor-pointer font-medium">{change.summary}</summary>
+                                                        <p>До · {change.before}</p>
+                                                        <p>После · {change.after}</p>
+                                                    </details>
+                                                ) : (
                                                 <div className="flex flex-wrap items-center gap-1.5 text-xs leading-relaxed">
                                                     <span className="px-1.5 py-0.5 rounded bg-secondary text-muted-foreground break-words">
                                                         {change.before}
@@ -544,6 +552,7 @@ export function AuditLogTab() {
                                                         {change.after}
                                                     </span>
                                                 </div>
+                                                )}
                                                 {row.error && (
                                                     <div className="mt-1.5 text-xs text-red-400 break-words">
                                                         {row.error}

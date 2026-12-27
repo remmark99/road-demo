@@ -42,8 +42,9 @@ BEGIN
     PERFORM stop_license.check_selection(add_ids);
     IF (SELECT count(*) FROM public.bus_stops WHERE id=ANY(add_ids) AND
         -- Та же проверка, что ip_address.trim() в справочнике: пробелы ECMAScript, независимо от локали БД.
-        (has_controller IS TRUE OR ip_address COLLATE "C" ~ U&'[^\0009-\000D\0020\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]')) <> cardinality(add_ids) THEN
-        RAISE EXCEPTION 'New stops require controller inventory';
+        (has_controller IS TRUE OR EXISTS (SELECT FROM public.cameras c WHERE c.bus_stop_id=bus_stops.id AND c.module='stops')
+         OR ip_address COLLATE "C" ~ U&'[^\0009-\000D\0020\00A0\1680\2000-\200A\2028\2029\202F\205F\3000\FEFF]')) <> cardinality(add_ids) THEN
+        RAISE EXCEPTION 'New stops require equipment';
     END IF;
     IF cardinality(remove_ids)>0 AND cardinality(add_ids)>1 THEN
         INSERT INTO stop_license.pending_batch(singleton,ids) VALUES (true,add_ids);

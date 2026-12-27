@@ -1,6 +1,6 @@
 import { getSupabaseUrl } from '@/lib/supabase/endpoint'
 import { getActiveLicense } from '@/lib/license'
-import { moduleNames, partitionModules, withDemoModules } from '@/lib/license-modules'
+import { moduleNames, partitionModules } from '@/lib/license-modules'
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createClient as createSupabaseClient } from '@supabase/supabase-js'
@@ -57,17 +57,6 @@ const verifyAdmin = async (): Promise<AdminGuard> => {
 }
 
 /**
- * Модули, которые инстанс вправе выдать: подписанная лицензия плюс демо-модули
- * (`LICENSE_DEMO_MODULES`, если переменная задана на сервере). null — лицензия
- * недействительна или отсутствует.
- */
-const entitledModules = (): string[] | null => {
-    const license = getActiveLicense()
-    if (!license) return null
-    return withDemoModules(license.modules, process.env.LICENSE_DEMO_MODULES).modules
-}
-
-/**
  * Заказчик покупает модули, а не «всё, что есть в интерфейсе», поэтому доступы
  * сверяются с лицензией на сервере, а не только в интерфейсе.
  *
@@ -83,7 +72,7 @@ const validateModules = (modules: unknown): { modules: string[] } | { denial: Ne
         ? modules.filter((module): module is string => typeof module === 'string')
         : []
 
-    const licensed = entitledModules()
+    const licensed = getActiveLicense()?.modules ?? null
     if (licensed === null) {
         return {
             denial: NextResponse.json(

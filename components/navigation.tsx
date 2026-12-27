@@ -68,6 +68,7 @@ const MODULE_LABELS: Record<string, string> = {
   shore: 'Безопасный берег',
   stops: 'Остановки',
   parks: 'Безопасный парк',
+  memorials: 'Мемориалы',
   transport: 'Контроль транспорта',
   asr: 'Площадки ТКО',
 }

@@ -4,9 +4,8 @@ import {
     createUIMessageStreamResponse,
     type UIMessage,
 } from "ai"
-import { getAuthenticatedUser, jsonError } from "@/lib/notifications/http"
-import { createClient } from "@/lib/supabase/server"
-import { answerWithVectorAssistant, assistantConfigured, streamVectorAssistant, cannedReply } from "@/lib/assistant/vector-assistant"
+import { requireModuleAccess, type ModuleAccess } from "@/lib/module-access"
+import { assistantConfigured, streamVectorAssistant, cannedReply } from "@/lib/assistant/vector-assistant"
 import { isConversationId, saveConversation } from "@/lib/assistant/conversations"
 import { readReportPrompt } from "@/lib/assistant/report-prompt"
 import { readUsageSummary, recordUsage, usageTokens } from "@/lib/assistant/usage"
@@ -3096,23 +3095,15 @@ function sanitizeError(error: unknown) {
     return "Ошибка ассистента: неизвестная ошибка."
 }
 
-const NO_STOPS_ACCESS = "Ассистент отвечает по модулю «Остановочные павильоны», а он вашей учётной записи не назначен."
-
-/** Поток нового ассистента: текст по мере генерации и шаги с инструментами MCP «Вектор города». */
-async function streamConfiguredAssistant(messages: UIMessage[], conversationId: string | null) {
-    const db = await createClient()
-    const { data: { user } } = await db.auth.getUser()
-    const [profile, reportPrompt] = user
-        ? await Promise.all([db.from("profiles").select("role,modules").eq("id", user.id).single(), readReportPrompt(db, user.id)])
-        : [null, null]
-    const allowed = Boolean(profile?.data && (profile.data.role === "admin" || profile.data.modules?.includes("stops")))
+async function streamConfiguredAssistant(messages: UIMessage[], conversationId: string | null, { db, user }: ModuleAccess) {
+    const reportPrompt = await readReportPrompt(db, user.id)
     const stream = createUIMessageStream<UIMessage>({
         execute: async ({ writer }) => {
-            const canned = allowed ? cannedReply(messages) : null
+            const canned = cannedReply(messages)
             // Месячный лимит: исчерпан — модель не вызываем, отвечаем сразу.
-            const budget = allowed && !canned && user ? await readUsageSummary(db, user.id) : null
+            const budget = !canned ? await readUsageSummary(db, user.id) : null
             const exhausted = budget && budgetExhausted(budget) ? exhaustedMessage(budget) : null
-            const result = allowed && !canned && !exhausted ? streamVectorAssistant(messages, { db, now: Date.now() }, {
+            const result = !canned && !exhausted ? streamVectorAssistant(messages, { db, now: Date.now() }, {
                 reportPrompt,
                 onUsage: async usage => { if (user) await recordUsage(db, user.id, { conversationId, source: "chat", usage }) },
             }) : null
@@ -3132,7 +3123,7 @@ async function streamConfiguredAssistant(messages: UIMessage[], conversationId: 
             }
             writer.write({ type: "start" })
             writer.write({ type: "text-start", id: TEXT_PART_ID })
-            writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: canned ?? exhausted ?? (allowed ? "Напишите вопрос." : NO_STOPS_ACCESS) })
+            writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: canned ?? exhausted ?? "Напишите вопрос." })
             writer.write({ type: "text-end", id: TEXT_PART_ID })
             writer.write({ type: "finish", finishReason: "stop" })
             if (canned && conversationId && user) {
@@ -3147,29 +3138,16 @@ async function streamConfiguredAssistant(messages: UIMessage[], conversationId: 
     return createUIMessageStreamResponse({ stream })
 }
 
-/** Новый ассистент: RouterAI + MCP «Вектор города»; без ключа в окружении остаётся прежний путь через GigaChat. */
-async function answerWithConfiguredAssistant(messages: UIMessage[], mode: AssistantMode) {
-    if (!assistantConfigured()) return answerWithGigaChat(messages, mode)
-    const db = await createClient()
-    const { data: { user } } = await db.auth.getUser()
-    const profile = user ? await db.from("profiles").select("role,modules").eq("id", user.id).single() : null
-    if (!profile?.data || (profile.data.role !== "admin" && !profile.data.modules?.includes("stops"))) {
-        return NO_STOPS_ACCESS
-    }
-    return answerWithVectorAssistant(messages, { db, now: Date.now() })
-}
-
 export async function POST(req: Request) {
-    // Ассистент ходит в GigaChat и в БД под service-role — только для вошедших.
-    const user = await getAuthenticatedUser()
-    if (!user) return jsonError("Требуется авторизация", 401)
+    const access = await requireModuleAccess("stops", "profile-or-admin")
+    if (!access.allowed) return access.response
 
     const body = await req.json().catch(() => ({}))
     const messages = Array.isArray(body.messages) ? body.messages as UIMessage[] : []
     const mode = getAssistantMode(body.mode)
 
     // id — диалог окна чата: после ответа он сохраняется в историю.
-    if (assistantConfigured()) return streamConfiguredAssistant(messages, isConversationId(body.id) ? body.id : null)
+    if (assistantConfigured()) return streamConfiguredAssistant(messages, isConversationId(body.id) ? body.id : null, access)
 
     const stream = createUIMessageStream<UIMessage>({
         execute: async ({ writer }) => {
@@ -3177,7 +3155,7 @@ export async function POST(req: Request) {
             writer.write({ type: "text-start", id: TEXT_PART_ID })
 
             try {
-                const answer = await answerWithConfiguredAssistant(messages, mode)
+                const answer = await answerWithGigaChat(messages, mode)
                 writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: normalizeDateTimesForUser(answer) })
             } catch (error) {
                 writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: normalizeDateTimesForUser(sanitizeError(error)) })

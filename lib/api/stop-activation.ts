@@ -37,10 +37,11 @@ export async function fetchStopActivationState(signal: AbortSignal): Promise<Sto
     const data = await readJson(scopeUrl, signal, message)
     const activation = data?.activation
     // Ответ для карты содержит только признак outside и не подходит для переключения остановок.
-    if (data?.state !== 'scoped' || data.enforced !== true || !Number.isInteger(data.max_active_stops) ||
-        !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every(Number.isSafeInteger) ||
+    if (data?.state !== 'scoped' || data.enforced !== true || !Number.isSafeInteger(data.max_active_stops) || data.max_active_stops < 1 ||
+        !Array.isArray(activation?.active_stop_ids) || !activation.active_stop_ids.every((id: number) => Number.isSafeInteger(id) && id > 0) ||
+        activation.active_stop_ids.length > data.max_active_stops || new Set(activation.active_stop_ids).size !== activation.active_stop_ids.length ||
         typeof activation.draining !== 'boolean' || typeof activation.digest !== 'string' || !activation.digest ||
-        !Number.isSafeInteger(activation.revision) || !(activation.pending_stop_id === null || (activation.draining && Number.isSafeInteger(activation.pending_stop_id)))) {
+        !Number.isSafeInteger(activation.revision) || activation.revision < 1 || !(activation.pending_stop_id === null || (activation.draining && Number.isSafeInteger(activation.pending_stop_id)))) {
         throw new Error(message)
     }
     return data

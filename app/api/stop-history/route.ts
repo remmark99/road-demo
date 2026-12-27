@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { requireModuleAccess } from '@/lib/module-access'
 
 export const dynamic = 'force-dynamic'
 
@@ -9,13 +9,9 @@ const DAY = 86_400_000
 const MAX_SPAN = 92 * DAY
 
 export async function GET(request: NextRequest) {
-    const db = await createClient()
-    const { data: { user }, error } = await db.auth.getUser()
-    if (error || !user) return NextResponse.json({ error: 'Войдите в систему' }, { status: 401 })
-    const profile = await db.from('profiles').select('role,modules').eq('id', user.id).single()
-    if (profile.error || !profile.data || (profile.data.role !== 'admin' && !profile.data.modules?.includes('stops'))) {
-        return NextResponse.json({ error: 'Нет доступа к остановкам' }, { status: 403 })
-    }
+    const access = await requireModuleAccess('stops', 'profile-or-admin')
+    if (!access.allowed) return access.response
+    const db = access.db
     // One immutable response is used for the whole playback, not one request per tick.
     const now = new Date().toISOString()
     const requested = Date.parse(request.nextUrl.searchParams.get('from') ?? '')

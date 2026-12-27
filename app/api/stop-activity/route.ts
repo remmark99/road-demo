@@ -110,15 +110,16 @@ export async function GET() {
         // Recheck after reading equipment, including on a warm browser refresh.
         const ids = await liveStopIds()
         const visible = Object.entries(body.stops).filter(([, row]) => !sensorsOnly || row.has_controller)
-        const outside = visible.filter(([id]) => !ids.has(Number(id))).map(([id]) => Number(id))
+        const outside = visible.filter(([id, row]) => row.has_equipment && !ids.has(Number(id))).map(([id]) => Number(id))
         const stops = filterLiveStops(Object.fromEntries(visible),ids)
+        const unequipped = visible.filter(([, row]) => !row.has_equipment).map(([id]) => Number(id))
         if (sensorsOnly) for (const row of Object.values(stops)) {
             row.total_camera_count = row.online_camera_count = 0
             row.bin_full = row.cameras_online = false
             row.incident = row.glass_incident
             if (row.sensors_online) row.activity_status = 'active'
         }
-        return NextResponse.json({...body, stops, outside}, {headers:{'Cache-Control':'no-store'}})
+        return NextResponse.json({...body, stops, outside, unequipped}, {headers:{'Cache-Control':'no-store'}})
     } catch (error) {
         console.error('Stop activity unavailable:', error)
         return jsonError('Статус оборудования временно недоступен', 503)

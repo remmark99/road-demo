@@ -26,6 +26,7 @@ export const AUDIT_ACTIONS: readonly AuditAction[] = [
     'user.password_reset',
     'setting.update',
     'setting.reset',
+    'stop.activation',
 ]
 
 export const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -34,12 +35,14 @@ export const AUDIT_ACTION_LABELS: Record<string, string> = {
     'user.delete': 'Удаление пользователя',
     'user.password_reset': 'Сброс пароля пользователя',
     'setting.update': 'Изменение параметра',
+    'stop.activation': 'Изменение состава остановок',
     'setting.reset': 'Сброс параметра',
 }
 
 export const AUDIT_OBJECT_TYPE_LABELS: Record<string, string> = {
     user: 'Пользователь',
     setting: 'Параметр анализа',
+    stop: 'Остановки',
 }
 
 const ROLE_LABELS: Record<string, string> = {
@@ -114,7 +117,7 @@ export function parseAuditLogFilters(params: { get(name: string): string | null 
     }
 
     const objectType = (params.get('objectType') ?? '').trim()
-    if (objectType && objectType !== 'user' && objectType !== 'setting') {
+    if (objectType && objectType !== 'user' && objectType !== 'setting' && objectType !== 'stop') {
         throw new Error('Неизвестный тип объекта')
     }
 
@@ -204,6 +207,19 @@ export interface FormattedAuditChange {
 
 export function formatAuditChange(row: Pick<AuditLogRow, 'action' | 'object_type' | 'details' | 'result'>): FormattedAuditChange {
     const details = (row.details && typeof row.details === 'object' ? row.details : {}) as Record<string, unknown>
+
+    if (row.action === 'stop.activation') {
+        const ids = (v: unknown) => Array.isArray(v) ? v.join(', ') || 'нет' : '—'
+        const snapshot = (v: unknown) => {
+            const state = v as { revision?: number; active_stop_ids?: number[]; pending_stop_id?: number } | null
+            return `Ревизия ${state?.revision ?? '—'} · Активны ${ids(state?.active_stop_ids)}` +
+                (state?.pending_stop_id ? ` · Ожидает включения №${state.pending_stop_id}` : '')
+        }
+        const summary = `Отключены — ${ids(details.disabled)}. Включены — ${ids(details.enabled)}`
+        const pending = Array.isArray(details.pending_ids) && details.pending_ids.length
+            ? ` · Ожидают подключения — ${ids(details.pending_ids)}` : ''
+        return { before: snapshot(details.before), after: snapshot(details.after), summary: summary + pending }
+    }
 
     if (row.object_type === 'setting' || row.action.startsWith('setting.')) {
         const hasBefore = 'before' in details && details.before !== undefined
@@ -319,7 +335,7 @@ export function auditLogSheet(rows: readonly AuditLogRow[]): Sheet {
                     row.object_label || row.object_id || '—',
                     row.object_id || '—',
                     change.before,
-                    change.after,
+                    row.action === 'stop.activation' ? [change.summary, change.after].join('\n') : change.after,
                     row.result === 'success' ? 'Успешно' : 'Ошибка',
                     row.error || '—',
                     row.ip || '—',

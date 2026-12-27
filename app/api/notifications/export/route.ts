@@ -3,7 +3,7 @@ import { cameraPlace, coordinates } from '@/lib/exports/stop-register'
 import { getStopComplexByCameraIndex } from '@/lib/stop-analytics-config'
 import { readReportRows } from '@/lib/exports/read-report-rows'
 import { NextRequest, NextResponse } from 'next/server'
-import { createClient } from '@/lib/supabase/server'
+import { requireModuleAccess } from '@/lib/module-access'
 import { notificationPeriodBounds, buildCameraPlaces, filteredCameraIndexes } from '@/lib/notifications/feed-filters'
 import { cameraEventSheet, sensorEventSheet } from '@/lib/exports/notification-events'
 import { createXlsx } from '@/lib/exports/xlsx'
@@ -14,13 +14,12 @@ import type { Alert, Camera } from '@/lib/types'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
 export async function GET(request:NextRequest){
- const db=await createClient(),{data:{user},error}=await db.auth.getUser()
- if(error||!user)return NextResponse.json({error:'Войдите в систему'},{status:401})
- const {data:profile,error:profileError}=await db.from('profiles').select('role,modules').eq('id',user.id).single()
- if(profileError||!profile)return NextResponse.json({error:'Нет доступа к отчёту'},{status:403})
- const params=request.nextUrl.searchParams,channel=params.get('channel'),admin=profile.role==='admin',modules:string[]=profile.modules||[]
+ const access=await requireModuleAccess(undefined,'profile-or-admin')
+ if(!access.allowed)return access.response
+ const {db,modules}=access
+ const params=request.nextUrl.searchParams,channel=params.get('channel')
  if(!['cameras','sensors'].includes(channel||''))return NextResponse.json({error:'Выберите камеры или датчики'},{status:400})
- if(!admin&&(!modules.length||(channel==='sensors'&&!modules.includes('stops'))))return NextResponse.json({error:'Нет доступа к отчёту'},{status:403})
+ if((!modules.length||(channel==='sensors'&&!modules.includes('stops'))))return NextResponse.json({error:'Нет доступа к отчёту'},{status:403})
  const from=params.get('from')||'',to=params.get('to')||''
  let bounds
  const list=(key:string)=>{const value=params.get(key);if(value===null||value==='')return [];const items=value.split(',');if(items.length>500||items.some(x=>!x||x.length>80||!/^[-\w ]+$/.test(x)))throw new Error('Некорректный фильтр');return items}
@@ -29,7 +28,7 @@ export async function GET(request:NextRequest){
  try{bounds=notificationPeriodBounds({from,to,start:params.get('start')||undefined,end:params.get('end')||undefined});types=list('types');selected=numbers('cameras');stopIds=numbers('stops');categories=list('categories')}
  catch(e){return NextResponse.json({error:(e as Error).message},{status:400})}
  try{
-  const geometry=(admin||modules.includes('stops'))?await db.rpc('get_bus_stops_geojson'):{data:{features:[]},error:null}
+  const geometry=(modules.includes('stops'))?await db.rpc('get_bus_stops_geojson'):{data:{features:[]},error:null}
   if(geometry.error)throw new Error('Не удалось прочитать адреса остановок')
   const stops=(geometry.data?.features||[]).map((f:{properties:Record<string,unknown>})=>f.properties)
   const stopNames=new Map<number,string>((geometry.data?.features||[]).map((f:{properties:{id:number;address?:string;name?:string;short_name?:string};geometry?:{coordinates?:number[]}})=>{
@@ -38,12 +37,12 @@ export async function GET(request:NextRequest){
   }))
   let sheet
   if(channel==='cameras'){
-   const cameras=await readReportRows<Record<string,unknown>>((a,b)=>{let q=db.from('cameras').select('camera_index,bus_stop_id,module,name,description,lat,lng').order('camera_index').range(a,b);if(!admin)q=q.in('module',modules);return q})
+   const cameras=await readReportRows<Record<string,unknown>>((a,b)=>{let q=db.from('cameras').select('camera_index,bus_stop_id,module,name,description,lat,lng').order('camera_index').range(a,b);q=q.in('module',modules);return q})
    const places=buildCameraPlaces(cameras.map(c=>({cameraIndex:c.camera_index,busStopId:c.bus_stop_id,module:c.module,name:c.name,description:c.description}) as Camera),stops)
    const indexes=filteredCameraIndexes(places,params.get('search')||'',selected)
    const rows=indexes?.length===0?[]:await readReportRows<Alert>((a,b)=>{
     let q=db.from('alerts_with_bin_episodes').select('*').order('timestamp').order('id').range(a,b)
-    if(!admin)q=q.in('module_name',modules)
+    q=q.in('module_name',modules)
     if(params.get('module'))q=q.eq('module_name',params.get('module')!)
     if(bounds.fromInclusive)q=q.gte('timestamp',bounds.fromInclusive)
     if(bounds.toExclusive)q=q.lt('timestamp',bounds.toExclusive)

@@ -23,8 +23,8 @@ export async function quotaSnapshot(payload:ReturnType<typeof validateLicense>, 
     return data
 }
 
-export async function liveStopIds(): Promise<Set<number>> {
-    return new Set((await quotaSnapshot(validateLicense())).active_stop_ids)
+export async function liveStopIds(license = validateLicense()): Promise<Set<number>> {
+    return new Set((await quotaSnapshot(license)).active_stop_ids)
 }
 
 export function filterLiveStops<T>(stops: Record<string,T>, ids: Set<number>) {

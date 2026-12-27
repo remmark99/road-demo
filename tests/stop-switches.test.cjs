@@ -62,6 +62,8 @@ test('draft swaps at quota; cancel sends nothing, apply sends one diff then rere
     await click(byName('Центр')); await click(byName('Аптека'))
     assert.equal(h.calls.filter(c => c.method === 'PUT').length, 0)
     assert.match(h.el.textContent, /Добавить: 1.*Убрать: 1/)
+    assert.match(h.el.textContent,/Отключить — №2 · Центр/)
+    assert.match(h.el.textContent,/Включить — №1 · Аптека · ул. Мира/)
     await click(h.button('Отменить')); assert.ok(h.button('Применить').disabled)
     await click(byName('Центр')); await click(byName('Аптека'))
     let events = 0

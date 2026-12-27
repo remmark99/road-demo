@@ -19,16 +19,25 @@ function setup(t, { signedIn = true, role = 'admin', failAt, rows = fixture } = 
             requests.push({ table: url.pathname.split('/').pop(), params, method: init.method })
             if (requests.length === failAt) return Response.json({ message: 'read failed' }, { status: 400 })
             if (url.pathname.endsWith('/profiles')) return Response.json(role ? [{ role }] : [])
+            if (url.pathname.endsWith('/cameras')) {
+                assert.equal(params.get('module'),'eq.stops')
+                assert.equal(params.get('select'),'camera_index,bus_stop_id')
+                return Response.json(params.has('camera_index') ? [] : [{camera_index:3,bus_stop_id:18}])
+            }
             const after = params.get('id')?.replace(/^gt\./, '')
             const page = rows.filter(row => after == null || row.id > Number(after))
                 .sort((a, b) => a.id - b.id).slice(0, 2) // PostgREST cap below the requested limit
-            if (requests.length > rows.length + 2) throw Error('cursor did not advance')
+            if (requests.length > rows.length + 4) throw Error('cursor did not advance')
             return Response.json(page)
         } },
     })
     t.mock.method(client.auth, 'getUser', async () => ({ data: { user: signedIn ? { id: 'self' } : null }, error: null }))
     // Substitute only the session factory; exercise the route and real PostgREST query builder.
     const server = require.resolve('../lib/supabase/server.ts')
+    const service = require.resolve('../lib/notifications/admin.ts')
+    const previousService = require.cache[service]
+    require.cache[service] = { loaded:true, exports:{ createNotificationAdminClient:()=>client } }
+    t.after(()=>{ if(previousService) require.cache[service]=previousService; else delete require.cache[service] })
     const live = require.resolve('../lib/live-stop-scope.ts')
     const prevLive = require.cache[live]
     require.cache[live] = { loaded: true, exports: { liveStopIds: async () => new Set([9]) } }
@@ -49,7 +58,7 @@ for (const [label, options, status, tables] of [
     ['non-admin', { role: 'viewer' }, 403, ['profiles']],
     ['missing profile', { role: null }, 403, ['profiles']],
     ['profile read failure', { failAt: 1 }, 503, ['profiles']],
-    ['later inventory page failure', { failAt: 3 }, 503, ['profiles', 'bus_stops', 'bus_stops']],
+    ['later inventory page failure', { failAt: 5 }, 503, ['profiles', 'cameras', 'cameras', 'bus_stops', 'bus_stops']],
 ]) {
     test(`${label}: ${status} without inventory disclosure`, async t => {
         const { route, requests } = setup(t, options)
@@ -70,8 +79,9 @@ test('GET returns equipped and removable active stops across capped pages, witho
         { id: 2, name: 'Hidden', address: null, equipped: true },
         { id: 9, name: 'Visible', address: 'Парк', equipped: false },
         { id: 17, name: null, address: 'ул. Ленина', equipped: true },
+        { id: 18, name: 'Not equipped', address: null, equipped: true },
     ] })
-    const [profile, ...pages] = requests
+    const [profile, , , ...pages] = requests
     assert.equal(profile.table, 'profiles')
     assert.equal(profile.params.get('id'), 'eq.self')
     assert.equal(profile.params.get('select'), 'role')
@@ -82,7 +92,7 @@ test('GET returns equipped and removable active stops across capped pages, witho
         assert.equal(params.get('select'), 'id,name,address,has_controller,ip_address')
         assert.equal(params.get('order'), 'id.asc')
         assert.ok(Number(params.get('limit')) > 2)
-        assert.equal(params.get('or'), '(has_controller.eq.true,ip_address.not.is.null,id.in.(9))')
+        assert.equal(params.get('or'), null)
     }
 })
 

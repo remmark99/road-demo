@@ -65,3 +65,12 @@ test('merged stops hidden before entitlement; cached body rechecks signed scope'
  const ids=new Set([1,2,3]); const {GET}=route({ids, rows:{bus_stops:[{id:1},{id:2},{id:3}],bus_stop_merge:[{bus_stop_id:2}]}});
  assert.deepEqual(Object.keys((await GET()).body.stops),['1','3']);ids.delete(1);assert.deepEqual(Object.keys((await GET()).body.stops),['3']);
 });
+
+test('unlicensed equipment is distinct from empty inventory and leaks no readings', async () => {
+ const rows={bus_stops:[{id:1,has_equipment:true,last_ok_at:'private'},{id:2,has_equipment:false}]}
+ const {body}=await route({rows}).GET()
+ assert.deepEqual(body.outside,[1])
+ assert.deepEqual(body.unequipped,[2])
+ assert.deepEqual(body.stops,{})
+ assert.ok(!JSON.stringify(body).includes('private'))
+})

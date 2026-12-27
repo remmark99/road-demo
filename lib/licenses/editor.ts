@@ -1,4 +1,4 @@
-import { LICENSE_MODULES } from './resources'
+import { LICENSE_MODULES } from '../license-modules'
 import { PERPETUAL_EXPIRES_AT } from './types'
 
 /** Что отправляет форма лицензии в админке. Даты — YYYY-MM-DD. */

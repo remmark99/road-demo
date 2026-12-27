@@ -1,10 +1,17 @@
 import { randomUUID } from "node:crypto"
 import { NextResponse } from "next/server"
 import { createNotificationAdminClient } from "@/lib/notifications/admin"
+import { enrichNotificationDeliveries } from "@/lib/notifications/enrich"
 import { NotificationDeliveryError, safeDeliveryError } from "@/lib/notifications/errors"
 import { sendEventEmail } from "@/lib/notifications/email"
 import { secretsEqual } from "@/lib/notifications/http"
-import { sendEventToMax } from "@/lib/notifications/max"
+import { downloadEventImage, type DownloadedEventImage } from "@/lib/notifications/image"
+import {
+  sendEventToMax,
+  uploadMaxImage,
+  type MaxUploadedImage,
+  type SendEventToMaxOptions,
+} from "@/lib/notifications/max"
 import type { NotificationDelivery, NotificationEventPayload } from "@/lib/notifications/types"
 
 const MAX_ATTEMPTS = 5
@@ -65,12 +72,72 @@ async function disableMaxRecipient(recipient: string) {
   if (queueError) throw queueError
 }
 
-async function processDelivery(delivery: NotificationDelivery) {
+interface BatchImageResolver {
+  forImageUrl(imageUrl: string | null | undefined): SendEventToMaxOptions | undefined
+}
+
+function createBatchImageResolver(
+  admin: ReturnType<typeof createNotificationAdminClient>,
+): BatchImageResolver {
+  const downloadedByUrl = new Map<string, Promise<DownloadedEventImage | null>>()
+  const uploadedByUrl = new Map<string, Promise<MaxUploadedImage | null>>()
+
+  const getFile = (url: string) => {
+    let pending = downloadedByUrl.get(url)
+    if (!pending) {
+      pending = downloadEventImage(admin, url)
+      downloadedByUrl.set(url, pending)
+    }
+    return pending
+  }
+
+  const uploadFresh = async (url: string): Promise<MaxUploadedImage | null> => {
+    const file = await getFile(url)
+    if (!file) return null
+    try {
+      return await uploadMaxImage(file)
+    } catch (error) {
+      console.warn("Unable to upload event image to MAX", {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return null
+    }
+  }
+
+  const getUploaded = (url: string) => {
+    let pending = uploadedByUrl.get(url)
+    if (!pending) {
+      pending = uploadFresh(url)
+      uploadedByUrl.set(url, pending)
+    }
+    return pending
+  }
+
+  return {
+    forImageUrl(imageUrl) {
+      const cleanUrl = imageUrl?.trim()
+      if (!cleanUrl) return undefined
+      return {
+        resolveImage: () => getUploaded(cleanUrl),
+        resolveFreshImage: () => uploadFresh(cleanUrl),
+      }
+    },
+  }
+}
+
+async function processDelivery(
+  delivery: NotificationDelivery,
+  imageResolver: BatchImageResolver,
+) {
   try {
     if (delivery.channel === "email") {
       await sendEventEmail(delivery.recipient, delivery.payload)
     } else {
-      await sendEventToMax(delivery.recipient, delivery.payload)
+      await sendEventToMax(
+        delivery.recipient,
+        delivery.payload,
+        imageResolver.forImageUrl(delivery.payload.image_url),
+      )
     }
 
     await updateDelivery(delivery, {
@@ -129,7 +196,15 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unable to claim deliveries" }, { status: 500 })
   }
 
-  const deliveries = Array.isArray(data) ? data.filter(isDelivery) : []
+  const rawDeliveries = Array.isArray(data) ? data.filter(isDelivery) : []
+  const deliveries = await enrichNotificationDeliveries(admin, rawDeliveries).catch((enrichError) => {
+    console.warn("Notification enrichment failed, delivering base payloads", {
+      error: safeDeliveryError(enrichError),
+    })
+    return rawDeliveries
+  })
+
+  const imageResolver = createBatchImageResolver(admin)
   const totals = { claimed: deliveries.length, sent: 0, retried: 0, failed: 0 }
   let nextIndex = 0
 
@@ -138,7 +213,7 @@ export async function POST(request: Request) {
       const delivery = deliveries[nextIndex]
       nextIndex += 1
       try {
-        const outcome = await processDelivery(delivery)
+        const outcome = await processDelivery(delivery, imageResolver)
         totals[outcome] += 1
       } catch (deliveryError) {
         totals.failed += 1

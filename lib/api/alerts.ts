@@ -14,6 +14,7 @@ export {
 
 export interface FetchAlertsOptions {
     moduleName?: string
+    throwOnError?: boolean
     countExact?: boolean
     fromInclusive?: string
     toExclusive?: string
@@ -131,6 +132,7 @@ async function loadfetchAlerts(options: FetchAlertsOptions): Promise<AlertsResul
     const { data, error, count } = await query
 
     if (error) {
+        if (options.throwOnError) throw error
         console.error('Error fetching alerts:', error)
         return { alerts: [], total: 0, hasMore: false }
     }
@@ -238,21 +240,28 @@ export type AlertCategory =
     | 'shore_safety'
     | 'park_monitoring'
     | 'transport_monitoring'
+    | 'memorials'
     | 'bus_stop_monitoring'
     | 'bus_stop_equipment'
 
-export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: string[] }> = {
+export const ALERT_CATEGORIES: Record<AlertCategory, {
+    label: string
+    types: string[]
+    equipment?: boolean
+    shortcut?: { category: AlertCategory; label: string }
+}> = {
     equipment: {
         label: 'Спецтехника',
+        shortcut: { category: 'repair', label: 'Ремонтная техника' },
         types: ['snowplow']
-    },
-    cleaning: {
-        label: 'Уборка',
-        types: ['snow_slush', 'snow_windrow', 'snow_pile', 'puddle', 'dirt']
     },
     repair: {
         label: 'Ремонт',
         types: ['open_manhole', 'tilted_sign', 'dirty_sign', 'broken_light', 'worn_marking', 'pothole']
+    },
+    cleaning: {
+        label: 'Уборка',
+        types: ['snow_slush', 'snow_windrow', 'snow_pile', 'puddle', 'dirt']
     },
     shore_security: {
         label: 'Охрана периметра',
@@ -284,6 +293,10 @@ export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: str
             'transport_doors_not_opened'
         ]
     },
+    memorials: {
+        label: 'Мемориалы',
+        types: ['memorial_intrusion', 'memorial_vandalism']
+    },
     bus_stop_monitoring: {
         label: 'Остановочные пункты',
         types: [
@@ -301,6 +314,7 @@ export const ALERT_CATEGORIES: Record<AlertCategory, { label: string; types: str
     // остановок не должна их считать.
     bus_stop_equipment: {
         label: 'Оборудование остановок',
+        equipment: true,
         types: ['camera_offline', 'camera_online']
     }
 }
@@ -512,6 +526,18 @@ export const ALERT_TYPE_CONFIG: Record<string, { label: string; icon: string; co
         color: 'text-rose-400 bg-rose-500/20 border-rose-500/30',
         category: 'transport_monitoring'
     },
+    memorial_intrusion: {
+        label: 'Вход за периметр',
+        icon: 'footprints',
+        color: 'text-amber-400 bg-amber-500/20 border-amber-500/30',
+        category: 'memorials'
+    },
+    memorial_vandalism: {
+        label: 'Возможный вандализм на стеле',
+        icon: 'spray-can',
+        color: 'text-fuchsia-400 bg-fuchsia-500/20 border-fuchsia-500/30',
+        category: 'memorials'
+    },
     smoking: {
         label: 'Курение',
         icon: 'cigarette',
@@ -584,5 +610,6 @@ export const MODULE_MAP: Record<string, string> = {
     transport_monitoring: 'Контроль транспорта',
     transport_control: 'Контроль транспорта',
     bus_stop_monitoring: 'Остановочные пункты',
+    memorials: 'Мемориалы',
     stops: 'Остановочные пункты'
 }

@@ -170,13 +170,14 @@ export async function fetchBusStopsGeoJSON(force = false): Promise<BusStopsGeoJS
         ])
 
         const outside = new Set(activity.outside)
+        const unequipped = new Set(activity.unequipped)
         return {
             ...geoJSON,
             features: geoJSON.features.map((feature) => ({
                 ...feature,
                 properties: {
                     ...feature.properties,
-                    sensor_data: toSensorData(activity.stops[String(feature.properties.id)], feature.properties.sensor_data, outside.has(feature.properties.id)),
+                    sensor_data: unequipped.has(feature.properties.id) ? { ...UNKNOWN_SENSOR_DATA, activity_status: 'inactive' as const } : toSensorData(activity.stops[String(feature.properties.id)], feature.properties.sensor_data, outside.has(feature.properties.id)),
                 },
             })),
         }

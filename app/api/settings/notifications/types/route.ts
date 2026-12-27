@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server"
 import { createNotificationAdminClient } from "@/lib/notifications/admin"
 import { getAvailableNotificationEventTypes } from "@/lib/notifications/catalog"
-import { getAuthenticatedUser, jsonError } from "@/lib/notifications/http"
+import { requireModuleAccess } from "@/lib/module-access"
+import { jsonError } from "@/lib/notifications/http"
 
 const MAX_SELECTED_TYPES = 100
 
@@ -24,8 +25,9 @@ function parseSelection(value: unknown, allowed: Set<string>) {
 }
 
 export async function PUT(request: Request) {
-  const user = await getAuthenticatedUser()
-  if (!user) return jsonError("Требуется авторизация", 401)
+  const access = await requireModuleAccess()
+  if (!access.allowed) return access.response
+  const { user, modules } = access
 
   let body: UpdateTypesBody
   try {
@@ -40,16 +42,7 @@ export async function PUT(request: Request) {
 
   try {
     const admin = createNotificationAdminClient()
-    const { data: profile, error: profileError } = await admin
-      .from("profiles")
-      .select("modules")
-      .eq("id", user.id)
-      .maybeSingle()
-    if (profileError) throw profileError
-
-    const available = getAvailableNotificationEventTypes(
-      Array.isArray(profile?.modules) ? profile.modules : [],
-    )
+    const available = getAvailableNotificationEventTypes(modules)
     const allowed = new Set(available.map((item) => item.key))
     const emailSelection = parseSelection(body.emailEventTypes, allowed)
     const maxSelection = parseSelection(body.maxEventTypes, allowed)

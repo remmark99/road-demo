@@ -2,6 +2,8 @@ export type NotificationChannel = "email" | "max"
 
 export type NotificationSource = "alerts" | "controller_alerts"
 
+export type NotificationPlaceKind = "stop" | "stops" | "place"
+
 export interface NotificationEventPayload {
   source: NotificationSource
   event_id: string
@@ -12,6 +14,12 @@ export interface NotificationEventPayload {
   severity: string
   timestamp: string
   clip_path?: string | null
+  camera_index?: number | null
+  bus_stop_id?: number | null
+  place_label?: string | null
+  place_kind?: NotificationPlaceKind | null
+  details?: string | null
+  image_url?: string | null
 }
 
 export interface NotificationDelivery {
