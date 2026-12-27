@@ -22,7 +22,8 @@ export async function PUT(request:Request) {
             !Number.isSafeInteger(body.revision) || body.revision<1) return reply({error:'Неверный запрос'},400)
         const digest=createHash('sha256').update(canonicalJson(payload)).digest('hex')
         if (body.digest!==digest) return reply({error:'Лицензия изменилась'},409)
-        const result=await createNotificationAdminClient().rpc('change_stop_activation',{
+        const result=await createNotificationAdminClient().rpc('change_stop_activation_audited',{
+            actor_id:access.user.id,actor_email:access.user.email ?? null,
             expected_digest:digest,expected_revision:body.revision,remove_id:body.remove_id,add_id:body.add_id,
         })
         if (result.error) return reply({error:'Изменение не применено. Проверьте квоту, ID и текущий состав.'},result.error.code==='P0001'?409:503)
