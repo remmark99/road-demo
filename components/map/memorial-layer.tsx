@@ -1,42 +1,63 @@
 "use client"
 
-import { useEffect, useRef, useState, type RefObject } from "react"
-import { createPortal } from "react-dom"
-import maplibregl from "maplibre-gl"
+import { useEffect, useState, type RefObject } from "react"
+import type { Map as MapLibreMap } from "maplibre-gl"
 import { Landmark } from "lucide-react"
+import type { Camera } from "@/lib/types"
 import { MemorialModal } from "./memorial-modal"
 
-const location: [number, number] = [73.395287, 61.237757]
+const source = "memorials"
+const layer = "memorials-layer"
 
-export function MemorialLayer({ mapRef }: { mapRef: RefObject<maplibregl.Map | null> }) {
-  const [host] = useState(() => document.createElement("div"))
+export function MemorialLayer({ mapRef, cameras }: {
+  mapRef: RefObject<MapLibreMap | null>
+  cameras: Camera[]
+}) {
   const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
+  // One site, ordered by camera_index with the primary view first.
+  const { lat, lng } = cameras[0] ?? {}
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map) return
-    const marker = new maplibregl.Marker({ element: host })
-      .setLngLat(location)
-      .addTo(map)
-    return () => { marker.remove() }
-  }, [host, mapRef])
+    if (!map || lat == null || lng == null) return
+    map.addSource(source, {
+      type: "geojson",
+      data: {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [lng, lat] },
+        properties: { name: "Вечный огонь" },
+      },
+    })
+    map.addLayer({
+      id: layer, source, type: "circle",
+      paint: { "circle-radius": 11, "circle-color": "#4338ca", "circle-stroke-width": 2, "circle-stroke-color": "#ffffff" },
+    })
+    const show = () => setOpen(true)
+    const enter = () => { map.getCanvas().style.cursor = "pointer" }
+    const leave = () => { map.getCanvas().style.cursor = "" }
+    map.on("click", layer, show)
+    map.on("mouseenter", layer, enter)
+    map.on("mouseleave", layer, leave)
+    return () => {
+      map.off("click", layer, show)
+      map.off("mouseenter", layer, enter)
+      map.off("mouseleave", layer, leave)
+      if (mapRef.current !== map) return
+      leave()
+      if (map.getLayer(layer)) map.removeLayer(layer)
+      if (map.getSource(source)) map.removeSource(source)
+    }
+  }, [mapRef, lat, lng])
 
+  if (lat == null || lng == null) return null
   return <>
     <button type="button" className="flex items-center gap-2 h-10 px-3 rounded-lg bg-card text-card-foreground border border-border shadow-sm text-sm font-medium hover:bg-accent"
       onClick={() => {
-        mapRef.current?.flyTo({ center: location, zoom: 17 })
+        mapRef.current?.flyTo({ center: [lng, lat], zoom: 17 })
         setOpen(true)
       }}>
       <Landmark className="size-4" />Вечный огонь
     </button>
-    {createPortal(
-      <button ref={trigger} type="button" aria-label="Вечный огонь, открыть карточку мемориала"
-        title="Мемориал Славы · Вечный огонь" aria-haspopup="dialog"
-        className="flex size-9 cursor-pointer items-center justify-center rounded-full border-2 border-white bg-indigo-700 text-white shadow-md hover:bg-indigo-600 focus-visible:ring-2 focus-visible:ring-primary"
-        onClick={event => { event.stopPropagation(); setOpen(true) }}>
-        <Landmark className="size-5" aria-hidden />
-      </button>, host)}
-    {open && <MemorialModal onClose={() => { setOpen(false); trigger.current?.focus() }} />}
+    {open && <MemorialModal cameras={cameras} onClose={() => setOpen(false)} />}
   </>
 }

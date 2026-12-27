@@ -1,18 +1,20 @@
 import { NextResponse } from "next/server"
 import { createNotificationAdminClient } from "@/lib/notifications/admin"
 import { getAvailableNotificationEventTypes } from "@/lib/notifications/catalog"
-import { getAuthenticatedUser, jsonError } from "@/lib/notifications/http"
+import { requireModuleAccess } from "@/lib/module-access"
+import { jsonError } from "@/lib/notifications/http"
 import { updateEmailPreference } from "@/lib/notifications/preferences"
 import type { NotificationPreferencesResponse } from "@/lib/notifications/types"
 
 export async function GET() {
-  const user = await getAuthenticatedUser()
-  if (!user) return jsonError("Требуется авторизация", 401)
+  const access = await requireModuleAccess()
+  if (!access.allowed) return access.response
+  const { user, modules } = access
 
   try {
     const admin = createNotificationAdminClient()
     const now = new Date().toISOString()
-    const [preferenceResult, pendingResult, profileResult] = await Promise.all([
+    const [preferenceResult, pendingResult] = await Promise.all([
       admin
         .from("notification_preferences")
         .select("email,email_enabled,max_user_id,max_display_name,max_enabled,email_event_types,max_event_types")
@@ -27,16 +29,10 @@ export async function GET() {
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle(),
-      admin
-        .from("profiles")
-        .select("modules")
-        .eq("id", user.id)
-        .maybeSingle(),
     ])
 
     if (preferenceResult.error) throw preferenceResult.error
     if (pendingResult.error) throw pendingResult.error
-    if (profileResult.error) throw profileResult.error
 
     const preference = preferenceResult.data
     const connected = Boolean(preference?.max_enabled && preference?.max_user_id)
@@ -48,9 +44,7 @@ export async function GET() {
       maxDisplayName: preference?.max_display_name ?? null,
       maxStatus: connected ? "connected" : pendingUntil ? "pending" : "disconnected",
       maxPendingUntil: pendingUntil,
-      availableEventTypes: getAvailableNotificationEventTypes(
-        Array.isArray(profileResult.data?.modules) ? profileResult.data.modules : [],
-      ),
+      availableEventTypes: getAvailableNotificationEventTypes(modules),
       emailEventTypes: Array.isArray(preference?.email_event_types)
         ? preference.email_event_types
         : null,

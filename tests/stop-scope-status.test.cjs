@@ -19,7 +19,9 @@ function load(){const exports={}; const mocks={
  'next/server':{NextResponse:Response}, '@/lib/supabase/server':{createClient:()=>({auth:{getUser:()=>({data:{user:{id:'1'}}})},from:()=>({select:()=>({eq:()=>({single:()=>({data:{role,modules:['stops']}})})})})})},
  '@/lib/license':{validateLicense:()=>license,canonicalJson:JSON.stringify},
  '@/lib/notifications/admin':{createNotificationAdminClient:()=>({rpc:(name,args)=>{if(name==='change_stop_activation')mutations.push(args);return {data:digest}} })}}
- const code=ts.transpileModule(fs.readFileSync('app/api/license/stop-scope/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
+ mocks['@/lib/license'].getActiveLicense=mocks['@/lib/license'].validateLicense
+    mocks['@/lib/module-access']=require('./load-module-access.cjs')(mocks)
+    const code=ts.transpileModule(fs.readFileSync('app/api/license/stop-scope/route.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  new Function('exports','require',code)(exports,k=>mocks[k]||require(k));return exports}
 test('no stops module denies summary',async()=>{
  role='admin';license=payload

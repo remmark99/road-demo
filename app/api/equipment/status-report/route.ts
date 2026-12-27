@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 
-import { createClient } from '@/lib/supabase/server'
+import { requireModuleAccess } from '@/lib/module-access'
 import { createXlsx } from '@/lib/exports/xlsx'
 import { readSignificantOutages } from '@/lib/exports/equipment-outages-read'
 import { equipmentStatusSheets, localDateTime, type ReportDeviceState, type ReportStop } from '@/lib/exports/equipment-status-report'
@@ -23,13 +23,9 @@ async function readAll<T>(page: (from: number, to: number) => PromiseLike<{ data
 
 /** Excel «Оборудование на момент выгрузки»: что в сети и что нет на время формирования + отключения за период. */
 export async function GET(request: NextRequest) {
-    const supabase = await createClient()
-    const { data: { user }, error: authError } = await supabase.auth.getUser()
-    if (authError || !user) return NextResponse.json({ error: 'Войдите в систему' }, { status: 401 })
-    const { data: profile, error: profileError } = await supabase.from('profiles').select('role,modules').eq('id', user.id).single()
-    if (profileError || !profile || (profile.role !== 'admin' && !profile.modules?.includes('stops'))) {
-        return NextResponse.json({ error: 'Нет доступа к модулю остановок' }, { status: 403 })
-    }
+    const access = await requireModuleAccess('stops', 'profile-or-admin')
+    if (!access.allowed) return access.response
+    const supabase = access.db
 
     const at = Date.now()
     const params = request.nextUrl.searchParams

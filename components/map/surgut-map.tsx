@@ -298,7 +298,7 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
     setSelectedBusStop(stop)
   }
 
-  const { modules, hasModule, sensorsOnly, licenseState, loading: modulesLoading } = useModuleAccess()
+  const { modules, hasModule, sensorsOnly, loading: modulesLoading } = useModuleAccess()
   const { city } = useCity()
   const [isDark, setIsDark] = useState(true)
   const lastThemeRef = useRef(isDark)
@@ -311,7 +311,10 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
   const [mapStyle, setMapStyle] = useState<Awaited<ReturnType<typeof loadMapStyle>> | null>(null)
   const [roadsData, setRoadsData] = useState<RoadsGeoJSON | null>(null)
   const [liveBusStopsData, setBusStopsData] = useState<BusStopsGeoJSON | null>(null)
-  const cameras = useMemo(() => historicalCameras(liveCameras, historySnapshot), [liveCameras, historySnapshot])
+  const memorialCameras = useMemo(() => liveCameras.filter(c => c.module === "memorials"), [liveCameras])
+  const cameras = useMemo(() => historicalCameras(
+    liveCameras.filter(c => c.module !== "memorials"), historySnapshot
+  ), [liveCameras, historySnapshot])
   const busStopsData = useMemo(() => historicalStops(liveBusStopsData, cameras, historySnapshot), [liveBusStopsData, cameras, historySnapshot])
   useEffect(() => { setSelectedBusStop(null); setSelectedCamera(null) }, [historySnapshot])
   const [parksData, setParksData] = useState<any>(null)
@@ -2864,8 +2867,8 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
             )}
           </PopoverContent>
         </Popover>
-        {mapLoaded && city.id === "surgut" && !historySnapshot && !sensorsOnly && licenseState === "ok" && hasModule("memorials") && (
-          <MemorialLayer mapRef={map} />
+        {mapLoaded && city.id === "surgut" && !historySnapshot && !sensorsOnly && hasModule("memorials") && (
+          <MemorialLayer mapRef={map} cameras={memorialCameras} />
         )}
       </div>
 

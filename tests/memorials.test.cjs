@@ -15,66 +15,39 @@ function load(file, mocks = {}) {
   return module.exports
 }
 
-const { memorialSource } = load("lib/memorial-source.ts")
-const { memorialCameras } = load("lib/memorials.ts")
 const licenseModules = load("lib/license-modules.ts")
-test("Три ракурса, основная камера первая", () => {
-  assert.deepEqual(memorialCameras.map(c => memorialSource([c.id, "index.m3u8"])),
-    ["4pod_2", "4pod", "6pod"].map(n => "https://flussonic.tele-plus.ru/Gagarina_30_" + n + "/index.m3u8"))
-})
-test("Только разрешённые плейлисты и свежие сегменты", () => {
-  const segment = "main/tracks-v1/2026/12/26/18/40/11-06000.ts".split("/")
-  const now = Date.parse("2026-12-26T18:40:50Z")
-  assert.ok(memorialSource(segment, now))
-  assert.equal(memorialSource(segment, now + 600000), null)
-  for (const id of ["other", "__proto__", "constructor", ".."]) assert.equal(memorialSource([id, "index.m3u8"]), null)
-  assert.equal(memorialSource(["main","tracks-v1/mono.ts.m3u8"]), null)
-  assert.equal(memorialSource(["main","..","index.m3u8"]), null)
-  assert.ok(memorialSource(["main","tracks-v1","mono.ts.m3u8"]))
-})
-
-test("Доступ к видео требует лицензию, профиль и авторизацию одновременно", async t => {
-  const old = process.env.LICENSE_DEMO_MODULES
-  t.after(() => { if (old === undefined) delete process.env.LICENSE_DEMO_MODULES; else process.env.LICENSE_DEMO_MODULES = old })
-  let license = null, user = null, modules = []
-  const db = {
-    auth: { getUser: async () => ({ data: { user } }) },
-    from: () => db, select: () => db, eq: () => db, single: async () => ({ data: { modules } }),
-  }
-  const { GET } = load("app/api/memorials/[...path]/route.ts", {
-    "@/lib/access-scope": load("lib/access-scope.ts"),
-    "@/lib/license": { getActiveLicense: () => license },
-    "@/lib/license-modules": licenseModules,
-    "@/lib/memorial-source": { memorialSource },
-    "@/lib/supabase/server": { createClient: async () => db },
-  })
-  let playlist = "#EXTM3U\ntracks-v1/mono.ts.m3u8"
-  const upstream = t.mock.method(global, "fetch", async () => new Response(playlist))
-  const get = () => GET(new Request("https://example.test"), { params: Promise.resolve({path: ["main","index.m3u8"]}) })
-  process.env.LICENSE_DEMO_MODULES = "memorials"
-  assert.equal((await get()).status, 403)
-  license = { modules: ["stops", "memorials"] }
-  assert.equal((await get()).status, 401)
-  user = { id: "operator" }
-  assert.equal((await get()).status, 403)
-  modules = ["memorials"]
-  user.app_metadata = { access_scope: "stop_sensors" }
-  assert.equal((await get()).status, 403)
-  user.app_metadata = {}
-  license.modules.pop()
-  assert.equal((await get()).status, 403)
-  assert.equal(upstream.mock.callCount(), 0)
-  delete process.env.LICENSE_DEMO_MODULES
-  license.modules.push("memorials")
-  assert.equal((await get()).status, 200)
-  playlist = "#EXTM3U\nhttps://example.test/other"
-  assert.equal((await get()).status, 502)
-})
-
 test("Пилот назначается только при наличии права на сервере", () => {
   const { licensedCatalog, partitionModules } = licenseModules
   const pilot = ["stops", "memorials"]
   assert.deepEqual(licensedCatalog(pilot).at(-1), { id: "memorials", name: "Мемориалы" })
   assert.deepEqual(partitionModules(["memorials"], ["stops"]).outsideLicense, ["memorials"])
   assert.deepEqual(partitionModules(["memorials"], pilot).allowed, ["memorials"])
+})
+
+const loadAccess = require('./load-module-access.cjs')
+function fixture({ signed, assigned, role = 'user', restricted = false, guest = false }) {
+  const db = {
+    auth: { getUser: () => ({data:{user: guest ? null : {id: 'operator', app_metadata: restricted ? {access_scope:'stop_sensors'} : {}}}}) },
+    from: () => db, select: () => db, eq: () => db,
+    single: () => ({data:{role, modules: assigned}}),
+  }
+  return loadAccess({
+    '@/lib/supabase/server': {createClient: () => db},
+    '@/lib/license': {getActiveLicense: () => signed ? { modules: signed } : null},
+  }).requireModuleAccess
+}
+
+test('Профиль, сессия и подписанное право проверяются совместно', async () => {
+  const both = { signed: ['memorials'], assigned: ['memorials'] }
+  for (const [override, status] of [[{guest:true},401], [{restricted:true},403], [{assigned:[]},403],
+    [{signed:['stops']},403], [{signed:null},503], [{role:'admin',assigned:[]},403]]) {
+    const access = await fixture({...both,...override})('memorials')
+    assert.equal(access.response.status, status)
+  }
+  assert.equal((await fixture(both)('memorials')).allowed, true)
+  assert.equal((await fixture(both)('memorials','admin')).allowed, false)
+  const admin = fixture({...both,role:'admin',assigned:[]})
+  assert.equal((await admin('memorials','profile-or-admin')).allowed,true)
+  assert.equal((await admin('stops','profile-or-admin')).allowed,false)
+  assert.deepEqual((await fixture({...both,assigned:['roads','memorials']})()).modules,['memorials'])
 })

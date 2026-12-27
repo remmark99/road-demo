@@ -12,6 +12,7 @@ function load(file, mocks = {}, cache = {}) {
     const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
     new Function('require', 'module', 'exports', code)(id => {
         if (id in mocks) return mocks[id]
+        if (id === '@/lib/license') return { getActiveLicense: () => ({ modules: ['stops'] }) }
         if (id.startsWith('@/')) return load(id.slice(2) + '.ts', mocks, cache)
         if (id.startsWith('.')) return load(path.resolve(path.dirname(file), id + '.ts'), mocks, cache)
         return require(id)

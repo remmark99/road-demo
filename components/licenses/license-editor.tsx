@@ -10,7 +10,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea'
 import { addYears, EDITABLE_STATUSES, type LicenseForm } from '@/lib/licenses/editor'
 import { LICENSE_STATUSES } from '@/lib/licenses/presentation'
-import { LICENSE_MODULES, priceListModules, russianModuleLabel } from '@/lib/licenses/resources'
+import { LICENSE_MODULES } from '@/lib/license-modules'
+import { priceListModules, russianModuleLabel } from '@/lib/licenses/resources'
 import { isPerpetual, type CustomerLicense } from '@/lib/licenses/types'
 
 const NEW_CUSTOMER = 'new'

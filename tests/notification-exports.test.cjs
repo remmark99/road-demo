@@ -38,7 +38,7 @@ function endpoint({user={id:'user'},profile={role:'user',modules:['stops']},rows
  const db={auth:{getUser:async()=>({data:{user},error:null})},rpc:async()=>({data:{features},error:null}),from(table){
   const state={a:0,b:999};const query=new Proxy({}, {get(_,key){if(key==='then')return resolve=>resolve({data:table==='profiles'?profile:table==='cameras'?cameras:table==='alerts_with_bin_episodes'||table==='controller_alerts'?rows.slice(state.a,state.b+1):[],error:null});return(...args)=>{calls.push([table,key,...args]);if(key==='range'){state.a=args[0];state.b=args[1]}return query}}});return query
  }}
- const mod=load('app/api/notifications/export/route.ts',{'@/lib/supabase/server':{createClient:async()=>db},'@/lib/api/alerts':{ALERT_TYPE_CONFIG:{}},'@/lib/api/controller-alerts':{ALARM_CONFIG:{},expandCategoryFilter:c=>[...c],controllerAlertMessage:a=>a.message}})
+ const mod=load('app/api/notifications/export/route.ts',{'@/lib/license':{getActiveLicense:()=>({modules:['stops','roads']})},'@/lib/supabase/server':{createClient:async()=>db},'@/lib/api/alerts':{ALERT_TYPE_CONFIG:{}},'@/lib/api/controller-alerts':{ALARM_CONFIG:{},expandCategoryFilter:c=>[...c],controllerAlertMessage:a=>a.message}})
  return {calls,...mod}
 }
 test('exports enforce authentication, module access and valid dates',async()=>{
