@@ -31,11 +31,18 @@ export interface Directory {
     districtById: Map<number, string>
     cameras: DirectoryCamera[]
     states: EquipmentStateRow[]
+    /** Камеры остановки (индекс для O(1) доступа без повторного filter по всему списку). */
+    camerasByStop: Map<number, DirectoryCamera[]>
+    /** Состояния камер и контроллера остановки (индекс для O(1) доступа). */
+    statesByStop: Map<number, EquipmentStateRow[]>
     /** camera_index из событий → остановка */
     stopByCamera: Map<number, number>
     /** location_id пайплайна (направление) → остановка */
     stopByLocation: Map<string, number>
 }
+
+const DIRECTORY_TTL_MS = 20_000
+const directoryCache = new Map<string, { expiresAt: number; promise: Promise<Directory> }>()
 
 const PAGE = 1000
 
@@ -65,18 +72,55 @@ export async function loadDirectory(db: SupabaseClient): Promise<Directory> {
     const hiddenIds = new Set(hiddenRows.map(r => r.bus_stop_id))
     const stops = hiddenIds.size > 0 ? rawStops.filter(s => !hiddenIds.has(s.id)) : rawStops
     const stopByCamera = new Map<number, number>()
-    for (const camera of cameras) if (camera.bus_stop_id !== null) stopByCamera.set(camera.camera_index, camera.bus_stop_id)
+    const camerasByStop = new Map<number, DirectoryCamera[]>()
+    for (const camera of cameras) {
+        if (camera.bus_stop_id === null) continue
+        stopByCamera.set(camera.camera_index, camera.bus_stop_id)
+        const list = camerasByStop.get(camera.bus_stop_id) ?? []
+        list.push(camera)
+        camerasByStop.set(camera.bus_stop_id, list)
+    }
     const stopByLocation = new Map<string, number>()
-    for (const state of states) if (state.location_id && state.bus_stop_id !== null) stopByLocation.set(state.location_id, state.bus_stop_id)
+    const statesByStop = new Map<number, EquipmentStateRow[]>()
+    for (const state of states) {
+        if (state.location_id && state.bus_stop_id !== null) stopByLocation.set(state.location_id, state.bus_stop_id)
+        const stopId = state.bus_stop_id ?? (state.equipment_type === 'controller' ? state.equipment_id : null)
+        if (stopId !== null) {
+            const list = statesByStop.get(stopId) ?? []
+            list.push(state)
+            statesByStop.set(stopId, list)
+        }
+    }
     return {
         stops,
         stopById: new Map(stops.map(stop => [stop.id, stop])),
         districtById: new Map(districts.map(d => [d.id, d.name])),
         cameras,
         states,
+        camerasByStop,
+        statesByStop,
         stopByCamera,
         stopByLocation,
     }
+}
+
+/** Быстрое чтение справочника с коротким TTL-кэшем по ключу вызывающего (RLS не смешивается). */
+export function loadDirectoryCached(db: SupabaseClient, cacheKey?: string): Promise<Directory> {
+    if (!cacheKey) return loadDirectory(db)
+    const now = Date.now()
+    const hit = directoryCache.get(cacheKey)
+    if (hit && hit.expiresAt > now) return hit.promise
+    const promise = loadDirectory(db)
+    promise.catch(() => {
+        if (directoryCache.get(cacheKey)?.promise === promise) directoryCache.delete(cacheKey)
+    })
+    // Ограничиваем размер кэша, чтобы не росла память при большом числе пользователей.
+    if (directoryCache.size > 64) {
+        for (const [key, entry] of directoryCache) if (entry.expiresAt <= now) directoryCache.delete(key)
+        if (directoryCache.size > 64) directoryCache.clear()
+    }
+    directoryCache.set(cacheKey, { expiresAt: now + DIRECTORY_TTL_MS, promise })
+    return promise
 }
 
 /** «Никольский (в центр) · пр. Мира, 31» — так остановку узнают люди. */
@@ -88,10 +132,11 @@ export function stopLabel(stop: DirectoryStop | undefined, fallbackId?: number |
 }
 
 export function stopSummary(directory: Directory, stop: DirectoryStop) {
-    const cameras = directory.cameras.filter(c => c.bus_stop_id === stop.id)
+    const cameras = directory.camerasByStop.get(stop.id) ?? []
+    const states = directory.statesByStop.get(stop.id) ?? []
     // Монитор ведёт камеры по индексу VMS: в справочнике камера 10131 — это 131.
-    const cameraStates = directory.states.filter(s => s.equipment_type === 'camera' && s.bus_stop_id === stop.id)
-    const controller = directory.states.find(s => s.equipment_type === 'controller' && s.equipment_id === stop.id)
+    const cameraStates = states.filter(s => s.equipment_type === 'camera')
+    const controller = states.find(s => s.equipment_type === 'controller')
     return {
         id: stop.id,
         name: stopLabel(stop),

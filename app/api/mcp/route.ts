@@ -64,7 +64,7 @@ export async function POST(request: Request) {
     }
     try {
         if (method === 'tools/call') console.info('mcp call:', identity.login, (params as { name?: unknown })?.name)
-        const result = await handleVectorRpc({ db: identity.db, now: Date.now() }, method, (params ?? {}) as Record<string, unknown>)
+        const result = await handleVectorRpc({ db: identity.db, now: Date.now(), cache: new Map(), cacheKey: identity.login }, method, (params ?? {}) as Record<string, unknown>)
         return NextResponse.json({ jsonrpc: '2.0', id, result })
     } catch (error) {
         if (error instanceof RpcError) return rpcError(id, error.code, error.message)

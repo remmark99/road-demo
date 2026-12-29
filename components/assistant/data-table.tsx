@@ -44,10 +44,10 @@ function sortKey(value: ReportCell): number | string {
 }
 
 const STATUS_TONES: [RegExp, string][] = [
-    [/^(в сети|всё в норме|норма)$/i, "bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400"],
-    [/^(не в сети|нарушени|критич|плохо|два и больше)/i, "bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400"],
-    [/^(внимани|частично|предупрежд|одно нарушение)/i, "bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-400"],
-    [/^(нет данных|неизвестно)$/i, "bg-muted text-muted-foreground ring-border"],
+    [/^(в сети|найдена|всё в норме|норма)$/i, "bg-emerald-500/10 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400"],
+    [/^(не в сети|не найдена|нарушени|критич|плохо|два и больше)/i, "bg-red-500/10 text-red-700 ring-red-500/20 dark:text-red-400"],
+    [/^(внимани|частично|неоднозначна|предупрежд|одно нарушение)/i, "bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-400"],
+    [/^(нет данных|нет оборудования|неизвестно)$/i, "bg-muted text-muted-foreground ring-border"],
 ]
 
 function Cell({ value, column }: { value: ReportCell; column: string }) {

@@ -1,12 +1,12 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react"
 import { useChat } from "@ai-sdk/react"
 import { DefaultChatTransport, type ChatTransport, type UIMessage } from "ai"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
-    AlertTriangle, ArrowUp, AudioLines, Check, CircleAlert, Copy, CornerDownRight, Database, FileSpreadsheet, Loader2, Mic, PanelLeft, PanelLeftClose, Search, Snowflake, Square, SquarePen, Volume2, X,
+    AlertTriangle, ArrowUp, AudioLines, Check, CircleAlert, Copy, CornerDownRight, Database, FileSpreadsheet, Loader2, Mic, PanelLeft, PanelLeftClose, Paperclip, Search, Snowflake, Square, SquarePen, Volume2, X,
     Trash2, WifiOff, Sparkles, FileBarChart2, LineChart as LineChartIcon, Lock, PenLine,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -16,6 +16,7 @@ import { OverviewCard } from "@/components/assistant/overview-card"
 import { ReportCard } from "@/components/assistant/report-card"
 import { UsageMeter } from "@/components/assistant/usage-meter"
 import { followUps, isOverviewSummary, type OverviewSummary } from "@/lib/assistant/overview"
+import type { StopListRow } from "@/lib/assistant/spreadsheet"
 import type { ChatTable } from "@/lib/assistant/table"
 import { budgetExhausted, exhaustedMessage, formatTokens, type AssistantMessageMetadata, type AssistantUsageSummary } from "@/lib/assistant/usage-shared"
 import { VECTOR_TOOL_TITLES } from "@/lib/mcp/vector/titles"
@@ -199,8 +200,11 @@ function markdownTables(text: string): ChatTable[] {
 
 /** Компоненты Markdown — постоянные, иначе таблицы теряли бы сортировку при каждом рендере. */
 const REMARK_PLUGINS = [remarkGfm]
+const SAFE_HREF = /^(?:\/(?!\/)|https?:\/\/)/i
 const MARKDOWN_COMPONENTS: Components = {
-    a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>,
+    a: ({ href, children }) => href && SAFE_HREF.test(href)
+        ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+        : <span>{children}</span>,
     table: ({ node, ...props }) => {
         const table = tableFromHast(node as never, "Таблица из ответа")
         return table ? <MarkdownTable table={table} /> : <div className="overflow-x-auto"><table {...props} /></div>
@@ -224,7 +228,7 @@ function FollowUps({ questions, onAsk }: { questions: string[]; onAsk: (question
 }
 
 /** Таблицу просили прямо — показываем её раскрытой; иначе она свёрнута под ответом. */
-const WANTS_TABLE = /выгруз|excel|эксел|таблиц|списо?к|перечен|перечисл/i
+const WANTS_TABLE = /выгруз|excel|эксел|таблиц|списо?к|перечен|перечисл|сверк|сверь|сопостав/i
 
 interface AssistantMessageProps {
     message: UIMessage
@@ -248,8 +252,9 @@ function AssistantMessage({ message, streaming, speech, asked = "", onAsk, last 
     const text = messageText(message)
     // В отчёте свои таблицы и цифры: под ним остаются только его графики и карточка с файлами.
     const reportCharts = reports.flatMap(report => report.sections.flatMap(section => section.chart ? [section.chart] : []))
-    // Таблицы данных — только когда их просили; иначе ответ — слова и графики, а данные скачиваются кнопкой Excel.
-    const showTables = WANTS_TABLE.test(asked) && !reports.length
+    // Таблицы данных — только когда их просили, или когда выполнена сверка списка остановок.
+    const hasReconcile = tools.some(part => toolName(part) === "reconcile_stops" && part.state === "output-available")
+    const showTables = (hasReconcile || WANTS_TABLE.test(asked)) && !reports.length
     const tokens = (message.metadata as AssistantMessageMetadata | undefined)?.tokens
     const allTables = streaming ? [] : [...markdownTables(text), ...dataTables]
     return (
@@ -362,8 +367,13 @@ function ChatPanel({ backend, conversationId, initialMessages, usage, onSaveLimi
         onFinish: ({ message }) => { onAnswerRef.current(message); onAnswered() },
     })
     const [input, setInput] = useState("")
+    const [attachment, setAttachment] = useState<{ filename: string; sheetName: string | null; rows: StopListRow[]; totalRows: number; truncated: boolean } | null>(null)
+    const [uploadingFile, setUploadingFile] = useState(false)
+    const [fileError, setFileError] = useState<string | null>(null)
+    const [draggingFile, setDraggingFile] = useState(false)
     const scrollRef = useRef<HTMLDivElement>(null)
     const inputRef = useRef<HTMLTextAreaElement>(null)
+    const fileInputRef = useRef<HTMLInputElement>(null)
     const busy = status === "submitted" || status === "streaming"
 
     useEffect(() => {
@@ -381,11 +391,62 @@ function ChatPanel({ backend, conversationId, initialMessages, usage, onSaveLimi
     const exhausted = usage !== null && budgetExhausted(usage)
     const share = usage && usage.limitTokens > 0 ? usage.spentTokens / usage.limitTokens : 0
 
+    const uploadFile = useCallback(async (file: File) => {
+        setFileError(null)
+        setUploadingFile(true)
+        try {
+            const form = new FormData()
+            form.append("file", file)
+            const response = await fetch("/api/assistant/parse-file", { method: "POST", body: form })
+            const body = await response.json().catch(() => null) as {
+                filename?: string; sheetName?: string | null; rows?: StopListRow[]; totalRows?: number; truncated?: boolean; error?: string
+            } | null
+            if (!response.ok || !body?.rows?.length || !body.filename) {
+                throw new Error(body?.error || "Не удалось прочитать файл со списком остановок.")
+            }
+            setAttachment({
+                filename: body.filename,
+                sheetName: body.sheetName ?? null,
+                rows: body.rows,
+                totalRows: body.totalRows ?? body.rows.length,
+                truncated: Boolean(body.truncated),
+            })
+            inputRef.current?.focus()
+        } catch (err) {
+            setAttachment(null)
+            setFileError(err instanceof Error ? err.message : "Не удалось прочитать файл.")
+        } finally {
+            setUploadingFile(false)
+            if (fileInputRef.current) fileInputRef.current.value = ""
+        }
+    }, [])
+
+    const onFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0]
+        if (file) void uploadFile(file)
+    }
+
+    const onDrop = (event: DragEvent<HTMLFormElement>) => {
+        event.preventDefault()
+        setDraggingFile(false)
+        if (busy || exhausted || uploadingFile) return
+        const file = event.dataTransfer.files?.[0]
+        if (file) void uploadFile(file)
+    }
+
     const send = (text: string) => {
         const question = text.trim()
-        if (!question || busy || exhausted) return
-        void sendMessage({ text: question })
+        const fileToSend = attachment
+        if ((!question && !fileToSend) || busy || exhausted || uploadingFile) return
+        const promptText = question || `Сверь список остановок из файла «${fileToSend!.filename}» (${fileToSend!.rows.length} строк) с платформой`
+        setFileError(null)
+        setAttachment(null)
         setInput("")
+        if (fileToSend) {
+            void sendMessage({ text: promptText }, { body: { attachment: fileToSend } })
+        } else {
+            void sendMessage({ text: promptText })
+        }
         inputRef.current?.focus()
     }
 
@@ -582,7 +643,13 @@ function ChatPanel({ backend, conversationId, initialMessages, usage, onSaveLimi
             </div>
 
             <div className="bg-gradient-to-t from-background via-background to-background/0 px-4 pb-4 pt-2 md:px-6">
-                <form className="mx-auto max-w-3xl" onSubmit={event => { event.preventDefault(); send(input) }}>
+                <form
+                    className="mx-auto max-w-3xl"
+                    onSubmit={event => { event.preventDefault(); send(input) }}
+                    onDragOver={event => { event.preventDefault(); if (!draggingFile) setDraggingFile(true) }}
+                    onDragLeave={() => setDraggingFile(false)}
+                    onDrop={onDrop}
+                >
                     {notice}
                     {usage && (exhausted || share >= 0.9) && (
                         <div className={cn("mb-2 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs",
@@ -591,15 +658,53 @@ function ChatPanel({ backend, conversationId, initialMessages, usage, onSaveLimi
                             <span>{exhausted ? exhaustedMessage(usage) : `Израсходовано ${Math.round(share * 100)} % месячного лимита — осталось ${formatTokens(Math.max(0, usage.limitTokens - usage.spentTokens))} токенов.`}</span>
                         </div>
                     )}
+                    {fileError && (
+                        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                            <span className="flex items-center gap-2"><CircleAlert className="h-3.5 w-3.5 shrink-0" />{fileError}</span>
+                            <button type="button" onClick={() => setFileError(null)} aria-label="Скрыть ошибку" className="rounded p-0.5 hover:bg-destructive/10"><X className="h-3.5 w-3.5" /></button>
+                        </div>
+                    )}
+                    {attachment && (
+                        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+                            <span className="flex min-w-0 items-center gap-2">
+                                <FileSpreadsheet className="h-4 w-4 shrink-0" />
+                                <span className="truncate font-medium">{attachment.filename}</span>
+                                <span className="shrink-0 text-muted-foreground">
+                                    · {attachment.rows.length} {attachment.truncated ? `из ${attachment.totalRows} ` : ""}строк{attachment.sheetName ? ` · лист «${attachment.sheetName}»` : ""}
+                                </span>
+                            </span>
+                            <button type="button" onClick={() => setAttachment(null)} aria-label="Убрать файл" className="rounded p-0.5 hover:bg-emerald-500/15"><X className="h-3.5 w-3.5" /></button>
+                        </div>
+                    )}
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".xlsx,.csv,.tsv,.txt,.xls,.pdf"
+                        className="hidden"
+                        onChange={onFileChange}
+                    />
                     <div className={cn("flex items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm transition-colors focus-within:border-foreground/25",
+                        draggingFile && "border-primary ring-2 ring-primary/20",
                         exhausted && "opacity-60")}>
+                        <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground"
+                            disabled={busy || exhausted || uploadingFile}
+                            onClick={() => fileInputRef.current?.click()}
+                            aria-label="Прикрепить Excel или CSV со списком остановок"
+                            title="Прикрепить Excel (.xlsx) или CSV со списком остановок"
+                        >
+                            {uploadingFile ? <Loader2 className="h-4 w-4 animate-spin" /> : <Paperclip className="h-4 w-4" />}
+                        </Button>
                         <textarea
                             ref={inputRef}
                             value={input}
                             onChange={event => setInput(event.target.value)}
                             onKeyDown={onKeyDown}
                             rows={1}
-                            placeholder={exhausted ? "Месячный лимит исчерпан" : "Спросите про остановки…"}
+                            placeholder={exhausted ? "Месячный лимит исчерпан" : attachment ? "Добавьте уточнение или нажмите Enter для сверки…" : "Спросите про остановки или прикрепите Excel со списком…"}
                             disabled={exhausted}
                             aria-label="Вопрос ассистенту"
                             className="max-h-[200px] min-h-[40px] flex-1 resize-none bg-transparent px-2 py-2 text-[15px] outline-none placeholder:text-muted-foreground"
@@ -624,7 +729,7 @@ function ChatPanel({ backend, conversationId, initialMessages, usage, onSaveLimi
                                 <Square className="h-4 w-4 fill-current" />
                             </Button>
                         ) : (
-                            <Button type="submit" size="icon" className="h-10 w-10 shrink-0 rounded-xl shadow-sm" disabled={!input.trim() || exhausted} aria-label="Отправить">
+                            <Button type="submit" size="icon" className="h-10 w-10 shrink-0 rounded-xl shadow-sm" disabled={(!input.trim() && !attachment) || exhausted || uploadingFile} aria-label="Отправить">
                                 <ArrowUp className="h-4 w-4" />
                             </Button>
                         )}
