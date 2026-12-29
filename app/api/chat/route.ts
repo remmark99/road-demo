@@ -5,11 +5,20 @@ import {
     type UIMessage,
 } from "ai"
 import { requireModuleAccess, type ModuleAccess } from "@/lib/module-access"
-import { assistantConfigured, streamVectorAssistant, cannedReply } from "@/lib/assistant/vector-assistant"
+import {
+    assistantConfigured,
+    buildReconcilePromptContext,
+    buildVideoArchiveReply,
+    cannedReply,
+    streamVectorAssistant,
+} from "@/lib/assistant/vector-assistant"
 import { isConversationId, saveConversation } from "@/lib/assistant/conversations"
 import { readReportPrompt } from "@/lib/assistant/report-prompt"
+import { detectInlineStopList, MAX_RECONCILE_ROWS, type StopListRow } from "@/lib/assistant/spreadsheet"
 import { readUsageSummary, recordUsage, usageTokens } from "@/lib/assistant/usage"
 import { budgetExhausted, exhaustedMessage, type AssistantMessageMetadata } from "@/lib/assistant/usage-shared"
+import { reconcileStops } from "@/lib/mcp/vector/reconcile"
+import { getDirectory, type VectorToolContext } from "@/lib/mcp/vector/tools"
 import { promises as fs } from "node:fs"
 import path from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -3095,40 +3104,161 @@ function sanitizeError(error: unknown) {
     return "Ошибка ассистента: неизвестная ошибка."
 }
 
-async function streamConfiguredAssistant(messages: UIMessage[], conversationId: string | null, { db, user }: ModuleAccess) {
+interface ChatStopAttachment {
+    filename: string
+    sheetName?: string | null
+    rows: StopListRow[]
+    totalRows?: number
+    truncated?: boolean
+}
+
+function parseAttachment(raw: unknown): ChatStopAttachment | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+    const obj = raw as Record<string, unknown>
+    const filename = typeof obj.filename === "string" && obj.filename.trim() ? obj.filename.trim().slice(0, 140) : null
+    if (!filename || !Array.isArray(obj.rows) || !obj.rows.length) return null
+    const rows: StopListRow[] = []
+    for (const item of obj.rows.slice(0, MAX_RECONCILE_ROWS)) {
+        if (!item || typeof item !== "object") continue
+        const r = item as Record<string, unknown>
+        const rawText = typeof r.raw === "string" ? r.raw.trim().slice(0, 400) : ""
+        if (!rawText) continue
+        rows.push({
+            rowNumber: typeof r.rowNumber === "number" && Number.isFinite(r.rowNumber) ? r.rowNumber : rows.length + 1,
+            raw: rawText,
+            ...(typeof r.name === "string" && r.name.trim() ? { name: r.name.trim().slice(0, 200) } : {}),
+            ...(typeof r.address === "string" && r.address.trim() ? { address: r.address.trim().slice(0, 200) } : {}),
+            ...(typeof r.code === "string" && r.code.trim() ? { code: r.code.trim().slice(0, 80) } : {}),
+        })
+    }
+    if (!rows.length) return null
+    return {
+        filename,
+        sheetName: typeof obj.sheetName === "string" ? obj.sheetName.slice(0, 80) : null,
+        rows,
+        totalRows: typeof obj.totalRows === "number" ? obj.totalRows : rows.length,
+        truncated: Boolean(obj.truncated),
+    }
+}
+
+function lastUserText(messages: UIMessage[]): string {
+    const last = messages.at(-1)
+    if (!last || last.role !== "user") return ""
+    return last.parts
+        .filter((part): part is { type: "text"; text: string } => part.type === "text" && typeof part.text === "string")
+        .map(part => part.text)
+        .join("\n")
+        .trim()
+}
+
+function withCompactLastUser(messages: UIMessage[], replacement: string): UIMessage[] {
+    if (!messages.length) return messages
+    const last = messages.at(-1)!
+    if (last.role !== "user") return messages
+    return [...messages.slice(0, -1), { ...last, parts: [{ type: "text", text: replacement }] }]
+}
+
+async function streamConfiguredAssistant(
+    messages: UIMessage[],
+    conversationId: string | null,
+    attachment: ChatStopAttachment | null,
+    { db, user }: ModuleAccess,
+) {
     const reportPrompt = await readReportPrompt(db, user.id)
+    const ctx: VectorToolContext = { db, now: Date.now(), cache: new Map(), cacheKey: user.id }
     const stream = createUIMessageStream<UIMessage>({
+        originalMessages: messages,
+        onFinish: async ({ messages: conversation }) => {
+            if (conversationId && user) await saveConversation(db, user.id, conversationId, conversation)
+        },
         execute: async ({ writer }) => {
-            const canned = cannedReply(messages)
-            // Месячный лимит: исчерпан — модель не вызываем, отвечаем сразу.
-            const budget = !canned ? await readUsageSummary(db, user.id) : null
-            const exhausted = budget && budgetExhausted(budget) ? exhaustedMessage(budget) : null
-            const result = !canned && !exhausted ? streamVectorAssistant(messages, { db, now: Date.now() }, {
+            const writeStatic = (text: string) => {
+                writer.write({ type: "start" })
+                writer.write({ type: "text-start", id: TEXT_PART_ID })
+                writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: text })
+                writer.write({ type: "text-end", id: TEXT_PART_ID })
+                writer.write({ type: "finish", finishReason: "stop" })
+            }
+
+            // 1. Приветствие / благодарность / «что умеешь» (без файла) — мгновенно без модели.
+            const canned = !attachment ? cannedReply(messages) : null
+            if (canned) { writeStatic(canned); return }
+
+            // 2. Запрос видеоархива (1-182) — честный мгновенный ответ без выдуманных вкладок.
+            const archive = !attachment ? await buildVideoArchiveReply(messages, ctx) : null
+            if (archive) { writeStatic(archive); return }
+
+            // 3. Проверка месячного бюджета токенов.
+            const budget = await readUsageSummary(db, user.id)
+            if (budget && budgetExhausted(budget)) { writeStatic(exhaustedMessage(budget)); return }
+
+            // 4. Серверная построчная сверка Excel / длинного вставленного списка (1-183):
+            //    ни одна строка не теряется, модель получает компактную сводку и отвечает за ~2–3 с.
+            const rawQuestion = lastUserText(messages)
+            const inlineRows = !attachment ? detectInlineStopList(rawQuestion) : null
+            const reconcileRows = attachment?.rows ?? inlineRows
+            if (reconcileRows && reconcileRows.length > 0) {
+                const source = attachment
+                    ? `${attachment.filename}${attachment.sheetName ? ` (${attachment.sheetName})` : ""}`
+                    : `список из сообщения (${reconcileRows.length} строк)`
+                const directory = await getDirectory(ctx)
+                const reconciled = reconcileStops(directory, reconcileRows, ctx.now, source)
+                const toolCallId = `reconcile_${crypto.randomUUID().slice(0, 8)}`
+                writer.write({ type: "start" })
+                writer.write({
+                    type: "tool-input-available",
+                    toolCallId,
+                    toolName: "reconcile_stops",
+                    input: { source, total: reconcileRows.length },
+                })
+                writer.write({
+                    type: "tool-output-available",
+                    toolCallId,
+                    output: { text: "", table: reconciled.table },
+                })
+                const userGoal = attachment && rawQuestion && rawQuestion.length <= 400
+                    ? rawQuestion
+                    : `Сверь список остановок (${source}, всего ${reconcileRows.length} строк) с платформой и сообщи, какие остановки не в сети, неоднозначны или не найдены.`
+                const compactMessages = withCompactLastUser(messages, userGoal)
+                const result = streamVectorAssistant(compactMessages, ctx, {
+                    reportPrompt,
+                    preloadedSystemNote: buildReconcilePromptContext(reconciled),
+                    onUsage: async usage => { if (user) await recordUsage(db, user.id, { conversationId, source: "chat", usage }) },
+                })
+                if (result) {
+                    writer.merge(result.toUIMessageStream({
+                        sendStart: false,
+                        sendReasoning: false,
+                        messageMetadata: ({ part }): AssistantMessageMetadata | undefined => part.type === "finish"
+                            ? { tokens: usageTokens(part.totalUsage) }
+                            : undefined,
+                    }))
+                    return
+                }
+                const s = reconciled.summary
+                const fallback = `Сверка завершена (${reconciled.total} строк): найдено **${s.found}** (в сети: ${s.online}, частично: ${s.partial}, не в сети: ${s.offline}, без оборудования: ${s.no_equipment}), неоднозначных: **${s.ambiguous}**, не найдено: **${s.not_found}**. Полная таблица и выгрузка в Excel — выше.`
+                writer.write({ type: "text-start", id: TEXT_PART_ID })
+                writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: fallback })
+                writer.write({ type: "text-end", id: TEXT_PART_ID })
+                writer.write({ type: "finish", finishReason: "stop" })
+                return
+            }
+
+            // 5. Обычный диалог с MCP-инструментами.
+            const result = streamVectorAssistant(messages, ctx, {
                 reportPrompt,
                 onUsage: async usage => { if (user) await recordUsage(db, user.id, { conversationId, source: "chat", usage }) },
-            }) : null
+            })
             if (result) {
                 writer.merge(result.toUIMessageStream({
                     sendReasoning: false,
-                    originalMessages: messages,
-                    // Сколько токенов занял ответ — видно под ним в окне чата.
                     messageMetadata: ({ part }): AssistantMessageMetadata | undefined => part.type === "finish"
                         ? { tokens: usageTokens(part.totalUsage) }
                         : undefined,
-                    onFinish: async ({ messages: conversation }) => {
-                        if (conversationId && user) await saveConversation(db, user.id, conversationId, conversation)
-                    },
                 }))
                 return
             }
-            writer.write({ type: "start" })
-            writer.write({ type: "text-start", id: TEXT_PART_ID })
-            writer.write({ type: "text-delta", id: TEXT_PART_ID, delta: canned ?? exhausted ?? "Напишите вопрос." })
-            writer.write({ type: "text-end", id: TEXT_PART_ID })
-            writer.write({ type: "finish", finishReason: "stop" })
-            if (canned && conversationId && user) {
-                await saveConversation(db, user.id, conversationId, [...messages, { id: crypto.randomUUID(), role: "assistant", parts: [{ type: "text", text: canned }] }])
-            }
+            writeStatic("Напишите вопрос.")
         },
         onError: (error) => {
             console.error("Assistant stream failed:", error instanceof Error ? error.message : "unknown error")
@@ -3144,10 +3274,11 @@ export async function POST(req: Request) {
 
     const body = await req.json().catch(() => ({}))
     const messages = Array.isArray(body.messages) ? body.messages as UIMessage[] : []
+    const attachment = parseAttachment(body.attachment)
     const mode = getAssistantMode(body.mode)
 
     // id — диалог окна чата: после ответа он сохраняется в историю.
-    if (assistantConfigured()) return streamConfiguredAssistant(messages, isConversationId(body.id) ? body.id : null, access)
+    if (assistantConfigured()) return streamConfiguredAssistant(messages, isConversationId(body.id) ? body.id : null, attachment, access)
 
     const stream = createUIMessageStream<UIMessage>({
         execute: async ({ writer }) => {

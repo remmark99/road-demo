@@ -108,7 +108,7 @@ test('protocol: initialize, read-only tool list, unknown method and tool', async
   assert.equal(init.protocolVersion, '2025-06-18'); assert.equal(init.serverInfo.name, 'vector-city'); assert.match(init.instructions, /Сургут/)
   assert.equal((await server.handleVectorRpc(ctx(), 'initialize', { protocolVersion: '1999-01-01' })).protocolVersion, '2025-11-25')
   const { tools } = await server.handleVectorRpc(ctx(), 'tools/list', {})
-  assert.equal(tools.length, 13)
+  assert.equal(tools.length, 14)
   assert.ok(['create_report', 'create_chart'].every(name => tools.some(t => t.name === name)))
   assert.ok(tools.every(t => t.annotations.readOnlyHint && !t.annotations.destructiveHint && t.inputSchema.additionalProperties === false))
   await assert.rejects(server.handleVectorRpc(ctx(), 'resources/list', {}), e => e.code === -32601)
@@ -407,4 +407,139 @@ test('вызов инструмента, написанный текстом (р
   assert.equal(cutParts.some(part => part.type === 'tool-call'), false)
   const cutPlain = new MockLanguageModelV3({ doGenerate: inTurn([generated(`Собираю отчёт.\n${cut}`)]) })
   assert.equal(await assistantWith(cutPlain).answerWithVectorAssistant(question, ctx()), `Собираю отчёт.\n\n${FAILED_CALL_REPLY}`)
+})
+
+test('1-182: запросы видеоархива получают честный отказ без выдуманных вкладок, а запросы событий работают', async () => {
+  const va = load('lib/assistant/vector-assistant.ts', { 'server-only': {} })
+  const msg = text => [{ id: 'u1', role: 'user', parts: [{ type: 'text', text }] }]
+
+  // Все варианты видеоархива (включая опечатку из реального диалога и варианты с датой/временем)
+  for (const q of [
+    'Покажи архив с остановки Никольский',
+    'посмотреть аррхив видео с остановки Никольский за 17.12.2026 по 19.12.2026',
+    'открой архив видео',
+    'как задать дату и время архива видео?',
+    'скачать видео с камеры за вчера',
+  ]) {
+    assert.equal(va.isVideoArchiveQuery(msg(q)), true, `должно распознаваться как видеоархив: ${q}`)
+    const reply = await va.buildVideoArchiveReply(msg(q), ctx())
+    assert.ok(reply && /не хранит видеоархив/i.test(reply), `должно прямо сообщать об отсутствии архива: ${q}`)
+    assert.ok(!/переключитесь на вкладку/i.test(reply), 'не должно быть выдуманных инструкций')
+  }
+
+  // Если названа остановка — даёт реальные ссылки на карту и события
+  const withStop = await va.buildVideoArchiveReply(msg('Покажи архив с остановки Никольский за 17-19.12'), ctx())
+  assert.ok(withStop.includes('/?stop=179') && withStop.includes('/notifications?stop=179'))
+
+  // Обычные запросы о событиях не перехватываются
+  for (const q of [
+    'Какие события были на остановке Никольский за 17-19.12?',
+    'Сколько раз курили на остановках за неделю?',
+    'Покажи нарушения безопасности за вчера',
+  ]) {
+    assert.equal(va.isVideoArchiveQuery(msg(q)), false, `не должно перехватываться как архив: ${q}`)
+  }
+})
+
+test('1-183: чтение Excel/CSV/текста, понятные ошибки на битые/неподдерживаемые форматы и построчная сверка', async () => {
+  const spreadsheet = load('lib/assistant/spreadsheet.ts')
+  const { createXlsx } = load('lib/exports/xlsx.ts')
+  const { strToU8 } = require('fflate')
+
+  // 1. Round-trip реального .xlsx (как у заказчика: №, Наименование, Привязка к адресу)
+  const xlsxBytes = createXlsx([{
+    name: 'Остановки',
+    rows: [
+      ['№', 'Наименование остановки', 'Привязка к адресу'],
+      [1, 'Остановка Никольский', 'пр. Мира, д. 31'],
+      [2, 'Остановка Никольский', ''],
+      [3, 'Остановка Несуществующая 999', 'ул. Выдуманная, д. 1'],
+      [4, 'Никольский (73-24)', ''],
+    ],
+  }])
+  const parsedXlsx = spreadsheet.parseUploadedStopFile('stops.xlsx', xlsxBytes)
+  assert.equal(parsedXlsx.sheetName, 'Остановки')
+  assert.equal(parsedXlsx.rows.length, 4)
+
+  // 2. Разбор CSV и текста с рваными переносами строк
+  const csvParsed = spreadsheet.parseUploadedStopFile('stops.csv', strToU8('№;Наименование;Адрес\n1;Никольский;пр. Мира, 31\n2;Юности;\n'))
+  assert.equal(csvParsed.rows.length, 2)
+  const inline = spreadsheet.detectInlineStopList([
+    '№ Наименование остановки Привязка к адресу',
+    '1. Остановка Никольский (не',
+    'четная) пр. Мира, д. 31',
+    '2. Остановка Никольский пр. Мира, д. 30',
+    '3. Остановка ул. Юности',
+    '4. Остановка Неизвестная ул. Лесная, д. 99',
+  ].join('\n'))
+  assert.equal(inline.length, 4)
+  assert.ok(inline[0].raw.includes('не четная'))
+
+  // 3. Понятные ошибки на неподдерживаемые / повреждённые файлы
+  assert.throws(() => spreadsheet.parseUploadedStopFile('old.xls', new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0, 0])), /старый бинарный формат|\.xlsx/i)
+  assert.throws(() => spreadsheet.parseUploadedStopFile('list.pdf', strToU8('%PDF-1.7 test')), /PDF-файлы не поддерживаются/i)
+  assert.throws(() => spreadsheet.parseUploadedStopFile('broken.xlsx', strToU8('not a zip')), /повреждён/i)
+  assert.throws(() => spreadsheet.parseUploadedStopFile('empty.xlsx', new Uint8Array(0)), /пустой/i)
+
+  // 4. MCP-инструмент reconcile_stops: ни одна строка не теряется, найдена / неоднозначна / не найдена
+  const res = await server.callVectorTool(ctx(), 'reconcile_stops', {
+    items: parsedXlsx.rows.map(r => r.raw),
+    source: 'stops.xlsx',
+  })
+  assert.equal(res.isError, undefined)
+  const out = JSON.parse(res.content[0].text)
+  assert.equal(out.total, 4)
+  assert.equal(out.summary.found + out.summary.ambiguous + out.summary.not_found, 4)
+  assert.equal(out.items[0].match_label, 'Найдена')
+  assert.equal(out.items[0].stop_id, 179)
+  assert.equal(out.items[0].connectivity, 'Частично')
+  assert.ok(out.items[0].offline_for) // реальный простой, а не «23 часа»
+  assert.equal(out.items[1].match_label, 'Неоднозначна')
+  assert.equal(out.items[2].match_label, 'Не найдена')
+  assert.equal(out.items[3].match_label, 'Найдена')
+  assert.equal(out.items[3].stop_id, 179) // код 73-24 из equipment_state.location_id
+})
+
+test('bin_episodes: устаревший открытый эпизод без свежего last_seen_at не считается переполненным сейчас', async () => {
+  const staleAlert = {
+    id: 'b_stale', alert_type: 'bin_full', camera_index: 10131, timestamp: iso(17 * 1440),
+    metadata: { episode_schema: 'bin_episode_v1', bin_episode: { status: 'open', started_at: iso(17 * 1440), last_seen_at: iso(17 * 1440), ended_at: null, observation_count: 2 } },
+  }
+  tables.alerts.push(staleAlert)
+  try {
+    const res = await server.callVectorTool(ctx(), 'bin_episodes', { status: 'open', from: '2026-11-01', to: '2026-11-13' })
+    const out = JSON.parse(res.content[0].text)
+    assert.equal(out.open_now, 1) // только свежая b1, но не b_stale 17-дневной давности
+    assert.equal(out.stale_open_skipped, 1)
+    assert.equal(out.episodes.some(e => e.stop_id === 179), false)
+  } finally {
+    tables.alerts.pop()
+  }
+})
+
+test('MCP ускорение: справочник кэшируется на время ответа, а get_stop отдаёт городской контекст климата и ссылки', async () => {
+  let busStopsReads = 0
+  const baseDb = fakeDb()
+  const countingDb = {
+    from(table) {
+      if (table === 'bus_stops') busStopsReads++
+      return baseDb.from(table)
+    },
+    rpc: baseDb.rpc,
+  }
+  const sharedCtx = { db: countingDb, now: NOW, cache: new Map() }
+  await server.callVectorTool(sharedCtx, 'find_stops', { query: 'Никольский' })
+  await server.callVectorTool(sharedCtx, 'equipment_status', { status: 'offline' })
+  await server.callVectorTool(sharedCtx, 'districts_summary', {})
+  // Три инструмента, использующих справочник, прочитали bus_stops ровно 1 раз
+  assert.equal(busStopsReads, 1)
+  const stopCardRes = await server.callVectorTool(sharedCtx, 'get_stop', { stop: '179' })
+  await server.callVectorTool(sharedCtx, 'system_overview', {})
+  // get_stop и system_overview переиспользовали и справочник, и conditionsAt (buildStopConditions прочитал bus_stops 1 раз)
+  assert.equal(busStopsReads, 2)
+  const card = JSON.parse(stopCardRes.content[0].text)
+  assert.equal(card.map_url, '/?stop=179')
+  assert.equal(card.events_url, '/notifications?stop=179')
+  assert.equal(typeof card.city_climate_context.stops_with_temperature, 'number')
+  assert.equal(typeof card.city_climate_context.below_temp_min, 'number')
 })

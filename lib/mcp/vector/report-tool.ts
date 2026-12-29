@@ -23,6 +23,7 @@ const TABLE_SOURCES: Record<string, string[]> = {
     bin_episodes: ['episodes'],
     districts_summary: ['districts'],
     find_stops: ['stops'],
+    reconcile_stops: ['items'],
 }
 const TABLE_ROWS = 100
 /** Где в выводе инструмента полное число строк списка (если список обрезан лимитом). */
@@ -40,11 +41,14 @@ const COLUMN_LABELS: Record<string, string> = {
     stops: 'Остановок', with_cameras: 'С камерами', cameras_online_stops: 'Камеры на связи', with_sensors: 'С датчиками',
     sensors_online: 'Датчики на связи', video_coverage_pct: 'Видеопокрытие, %', time: 'Время', type: 'Тип', camera: 'Камера',
     cameras: 'Камер', cameras_online: 'Камер на связи', sensors: 'Датчики', sensors_status: 'Связь датчиков',
+    last_seen: 'Последнее подтверждение',
+    row_number: '№', input: 'Строка из списка', match_label: 'Сверка', connectivity: 'Статус связи',
+    controller: 'Контроллер', note: 'Примечание',
 }
 const GROUP_LABELS: Record<string, string> = { stop: 'Остановка', day: 'День', hour_of_day: 'Час', type: 'Тип события' }
 // duration и downtime — те же минуты словами, для текста модели; в таблице длительность уже есть.
 // offline_since и offline_for — подсказка модели, сколько устройство не в сети подряд; состав таблиц не меняем.
-const HIDDEN = new Set(['stop_id', 'location', 'location_id', 'norms', 'duration', 'downtime', 'offline_since', 'offline_for'])
+const HIDDEN = new Set(['stop_id', 'location', 'location_id', 'norms', 'duration', 'downtime', 'offline_since', 'offline_for', 'map_url', 'events_url', 'stale_open_skipped', 'match_status', 'candidates'])
 const STATUS_LABELS: Record<string, string> = { online: 'в сети', offline: 'не в сети', unknown: 'нет данных' }
 const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}:\d{2}))?$/
 

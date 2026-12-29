@@ -11,6 +11,7 @@ export const VECTOR_TOOL_TITLES: Record<string, string> = {
     passenger_load: 'Пассажиропоток',
     bin_episodes: 'Переполнение урн',
     districts_summary: 'Микрорайоны',
+    reconcile_stops: 'Сверка списка остановок',
     create_report: 'Оформление отчёта',
     create_chart: 'График',
 }

@@ -5,7 +5,9 @@ import { CHART_TOOL_NAME, chartSummary } from '@/lib/mcp/vector/chart-presets'
 import { REPORT_TOOL_NAME, outputTable } from '@/lib/mcp/vector/report-tool'
 import { ALL_VECTOR_TOOLS, INSTRUCTIONS, callVectorTool } from '@/lib/mcp/vector/server'
 import { VECTOR_TOOL_TITLES } from '@/lib/mcp/vector/titles'
-import type { VectorToolContext } from '@/lib/mcp/vector/tools'
+import { getDirectory, type VectorToolContext } from '@/lib/mcp/vector/tools'
+import { searchStops, stopLabel } from '@/lib/mcp/vector/directory'
+import type { ReconcileResult } from '@/lib/mcp/vector/reconcile'
 import type { ReportChart } from '@/lib/reports/chart'
 import type { ReportDocument } from '@/lib/reports/document'
 import { MAX_REPORT_PROMPT_CHARS } from './limits'
@@ -36,7 +38,9 @@ const ABILITIES = /^((привет[а-яё]*|здравствуй[а-яё]*)[\s!
 
 export const ABILITIES_REPLY = 'Я ИИ-ассистент «Вектора города» и отвечаю по остановочным павильонам Сургута: что сейчас не в сети и как долго, '
     + 'события безопасности, температура и влажность в павильонах, урны, пассажиропоток, состояние остановок по микрорайонам. '
-    + 'Могу собрать оформленный отчёт и выгрузить его в PDF, Excel или Word, а ещё написать по этим данным поручение подрядчику, сообщение бригаде или письмо.\n\n'
+    + 'Могу сверить список остановок из файла Excel (.xlsx / CSV) или текста со статусами на платформе, собрать оформленный отчёт в PDF, Excel или Word, '
+    + 'а ещё написать по этим данным поручение подрядчику, сообщение бригаде или письмо.\n\n'
+    + 'Обратите внимание: видеоархив платформа не хранит — по камерам доступен прямой эфир и недавние события с фото.\n\n'
     + 'Например: «Что сейчас не в сети?», «Где холоднее всего?», «Сделай отчёт за неделю», «Напиши поручение подрядчику по уборке».'
 
 /**
@@ -52,6 +56,109 @@ export function cannedReply(messages: UIMessage[]): string | null {
     if (GREETING.test(text)) return `Здравствуйте! ${ABILITIES_REPLY}`
     if (THANKS.test(text)) return 'Пожалуйста! Если нужно — спросите ещё про остановки или попросите отчёт.'
     return null
+}
+
+/**
+ * Распознавание запросов на просмотр/скачивание видеоархива (задача 1-182).
+ * Важно: обычные запросы событий видеоаналитики («события на 31Б за 17-19.12») сюда не попадают.
+ */
+const ARCHIVE_WORD = /ар+хив[а-яё]*/i
+const VIDEO_RECORDING_REQUEST = /(видео\s*ар+хив|ар+хив\w*\s+(?:видео|камер|запис|с\s+остановк|остановк|за\s+\d|по\s+остановк)|видеозапис|запис[ьией]\s+(?:видео|с\s+камер|камер)|скачат[ь]?\s+(?:видео|запис|ролик)|посмотр\w*\s+видео\s+за|откр\w*\s+ар+хив|найти\s+ар+хив|покаж\w*\s+ар+хив|дату?\s+и\s+врем\w*\s+ар+хив)/i
+const EVENTS_ONLY_INTENT = /(событи[яй]|инцидент|нарушен|курен|лежач|собак|урн|двер|вандал|разбит)/i
+
+export function isVideoArchiveQuery(messages: UIMessage[]): boolean {
+    const history = toModelMessages(messages)
+    const last = history.at(-1)
+    if (!last || last.role !== 'user' || typeof last.content !== 'string') return false
+    const text = last.content.trim()
+    if (!text) return false
+    if (VIDEO_RECORDING_REQUEST.test(text)) return true
+    if (ARCHIVE_WORD.test(text) && !EVENTS_ONLY_INTENT.test(text)) return true
+    // Уточнение «как задать дату / где открыть записи» сразу после ответа про отсутствие видеоархива
+    const prevAssistant = [...history.slice(0, -1)].reverse().find(m => m.role === 'assistant')
+    if (prevAssistant && typeof prevAssistant.content === 'string' && /не хранит видеоархив/i.test(prevAssistant.content)) {
+        if (/(как\s+(?:задать|открыть|найти|скачать|посмотреть)|где\s+(?:ар+хив|запис|видео)|за\s+прошл|открой\s+видео|скачать\s+видео)/i.test(text) && !EVENTS_ONLY_INTENT.test(text)) {
+            return true
+        }
+    }
+    return false
+}
+
+function extractArchiveStopCandidate(text: string): string | null {
+    const m = /(?:с\s+остановк[иа]|остановк[иауе]|по\s+остановк[еи]|павильон[аеу]?)\s+[«"']?([а-яёa-z0-9.\-\s]{2,45}?)(?=[»"']?(?:\s+(?:за|с\s+\d|от\s+\d|по\s+\d|на\s+\d|период|видео|ар+хив)|\s*[?!.,;]|$))/i.exec(text)
+    if (m?.[1]) return m[1].trim()
+    // Паттерн типа «31Б», «31Б микрорайон», «42 мкр»
+    const mkr = /\b(\d{1,2}[а-яё]?(?:\s*(?:мкрн?|микрорайон))?)\b/i.exec(text)
+    if (mkr && /мкр|микрорайон|\d+[а-яё]/i.test(mkr[1])) return mkr[1].trim()
+    return null
+}
+
+/**
+ * Честный мгновенный ответ на запрос видеоархива (1-182): без выдуманных вкладок,
+ * календарей и ссылок; если названа остановка — даёт реальные ссылки на карту и события.
+ */
+export async function buildVideoArchiveReply(messages: UIMessage[], ctx: VectorToolContext): Promise<string | null> {
+    if (!isVideoArchiveQuery(messages)) return null
+    const last = toModelMessages(messages).at(-1)
+    const text = typeof last?.content === 'string' ? last.content : ''
+    const base = 'Платформа **«Вектор города» не хранит видеоархив** и не предоставляет просмотр или скачивание видеозаписей за прошлые даты. '
+        + 'В окне камеры на карте доступны только **прямой эфир** и список недавних зафиксированных событий с фотокадрами — отдельной вкладки «Архив» или «Записи» на сайте нет.'
+
+    const stopQuery = extractArchiveStopCandidate(text)
+    if (stopQuery) {
+        try {
+            const directory = await getDirectory(ctx)
+            const matches = searchStops(directory, stopQuery).slice(0, 4)
+            if (matches.length) {
+                const links = matches.map(s => {
+                    const addr = s.address ? ` (${s.address})` : ''
+                    return `- **${stopLabel(s)}**${addr} — [Открыть на карте](/?stop=${s.id}) · [События остановки](/notifications?stop=${s.id})`
+                }).join('\n')
+                const firstName = matches[0].name?.trim() || stopQuery
+                return `${base}\n\nЕсли вы ищете конкретный инцидент, могу показать зафиксированные события видеоаналитики (курение, лежачие, собаки, урны, открытые двери) за нужные даты:\n${links}\n\nНапишите, например: *«Какие события были на остановке ${firstName} за последнюю неделю?»*`
+            }
+        } catch {
+            // Если справочник временно недоступен — всё равно отдаём честный базовый ответ
+        }
+    }
+
+    return `${base}\n\nЧто доступно на сайте прямо сейчас:\n`
+        + '- [Карта остановок](/) — прямой эфир камер, статусы связи и датчиков.\n'
+        + '- [Лента уведомлений](/notifications) — зафиксированные события видеоаналитики и датчиков с фотокадрами и фильтром по остановке и датам.\n\n'
+        + 'Если нужно, могу прямо здесь показать зафиксированные события по конкретной остановке за нужный период — напишите её название и даты.'
+}
+
+/**
+ * Компактная сводка результатов серверной сверки списка остановок (1-183)
+ * для модели: все N строк уже переданы в таблице чата (и Excel), а модель даёт
+ * связный аналитический комментарий без переписывания всех строк.
+ */
+export function buildReconcilePromptContext(result: ReconcileResult): string {
+    const s = result.summary
+    const problemLines = result.items
+        .filter(it => it.match_status === 'found' && (it.connectivity === 'Не в сети' || it.connectivity === 'Частично'))
+        .slice(0, 15)
+        .map(it => `  • №${it.row_number} «${it.stop}» (${it.address ?? 'без адреса'}) — ${it.connectivity}, камеры ${it.cameras}, контроллер: ${it.controller}${it.offline_for ? `, простой ${it.offline_for}` : ''}, ссылка: /?stop=${it.stop_id}`)
+    const ambiguousLines = result.items
+        .filter(it => it.match_status === 'ambiguous')
+        .slice(0, 10)
+        .map(it => `  • №${it.row_number} «${it.input}» → ${it.note}`)
+    const notFoundLines = result.items
+        .filter(it => it.match_status === 'not_found')
+        .slice(0, 10)
+        .map(it => `  • №${it.row_number} «${it.input}»`)
+
+    return [
+        `Сервер уже выполнил полную построчную сверку источника «${result.source}» с реестром платформы на ${result.as_of} по Сургуту. Полная таблица всех ${result.total} строк (с кнопкой скачивания в Excel) уже приложена под твоим ответом — ни одна строка не потеряна.`,
+        `Итоги сверки (${result.total} строк):`,
+        `- Найдено однозначно: ${s.found} (из них в сети: ${s.online}, частично в сети: ${s.partial}, полностью не в сети: ${s.offline}, без оборудования/данных: ${s.no_equipment}).`,
+        `- Неоднозначных (подходит 2+ остановки, например две стороны дороги): ${s.ambiguous}.`,
+        `- Не найдено в реестре: ${s.not_found}.`,
+        problemLines.length ? `Проблемные среди найденных (показано ${problemLines.length} из ${s.offline + s.partial}):\n${problemLines.join('\n')}` : 'Среди однозначно найденных оснащённых остановок проблем со связью сейчас нет.',
+        ambiguousLines.length ? `Примеры неоднозначных (показано ${ambiguousLines.length} из ${s.ambiguous}):\n${ambiguousLines.join('\n')}` : '',
+        notFoundLines.length ? `Примеры не найденных (показано ${notFoundLines.length} из ${s.not_found}):\n${notFoundLines.join('\n')}` : '',
+        'Инструменты закрыты. Дай короткий, живой и точный ответ словами: сначала общий итог по всем строкам (подтверди, что проверены все строки и полная таблица с кнопкой Excel — ниже), затем выдели главное по остановкам не в сети / частично в сети (указывай реальный простой и кликабельные ссылки вида [Название](/?stop=ID)), кратко поясни про неоднозначные и не найденные позиции. Не переписывай все строки списком и не рисуй Markdown-таблицу.',
+    ].filter(Boolean).join('\n\n')
 }
 
 const WRITE_VERB = /(напиш|состав|подготов|набросай|сформулируй|оформи)/i
@@ -125,6 +232,8 @@ async function loadTextData(ctx: VectorToolContext, calls: DataCall[]) {
 export interface AssistantOptions {
     /** «Запрос для отчёта» из настроек пользователя. */
     reportPrompt?: string | null
+    /** Предзагруженный контекст (например итоги серверной сверки списка остановок) — закрывает инструменты. */
+    preloadedSystemNote?: string | null
     /** Токены модели за весь ответ — для учёта расходов. */
     onUsage?: (usage: LanguageModelUsage) => void | Promise<void>
 }
@@ -160,6 +269,8 @@ ${OFF_TOPIC_REPLY}
 Не вываливай все цифры подряд: в ответе четыре–шесть главных чисел, остальное пользователь увидит на графиках, в отчёте или скачает.
 Короткий перечень (до пяти пунктов) — списком в Markdown, заголовки «### » — только в длинном ответе из нескольких частей. Главные числа и названия остановок, на которые стоит обратить внимание, выделяй **жирным** — три–пять выделений на ответ, не больше.
 Отвечай ровно на заданный вопрос: спросили про температуру — не добавляй влажность, урны и другое, о чём не спрашивали. Если по вопросу нарушений или событий нет — так и скажи одной фразой.
+Контекст по климату: если у остановки температура вне нормы, смотри на city_climate_context (в get_stop) или out_of_norm (в stop_climate) и в одной фразе отметь, единичный это случай или массовая картина по городу (например, при морозе ниже нормы сразу у большинства павильонов).
+Ссылки и реальный интерфейс: для упомянутых в ответе ключевых остановок (до 5 штук) можно давать кликабельные ссылки в Markdown — [Открыть на карте](/?stop=ID) и [События](/notifications?stop=ID) — строго по реальным значениям map_url / events_url из вывода инструментов. Никогда не выдумывай другие адреса, несуществующие вкладки («Архив», «Записи»), календари видеоархива или кнопки «Скачать видео».
 
 Таблицы. Полные списки строк из инструментов данных (оборудование, отключения, события, остановки, климат, урны) пользователь в ответе не видит — только кнопку «Excel» под ответом. Таблица показывается, только когда её просили. Поэтому главное всегда рассказывай словами и не ссылайся на «таблицу ниже», если её не просили.
 После сводки (system_overview) пользователь видит под ответом карточку со всеми её цифрами; плитки карточки открывают подробности. Не переписывай все цифры карточки и не предлагай «могу показать»: дай вывод в двух-трёх фразах — что в порядке и что требует внимания, с главными числами.
@@ -214,6 +325,7 @@ const TABLE_TITLES: Record<string, string> = {
     bin_episodes: 'Переполнение урн',
     districts_summary: 'Микрорайоны',
     find_stops: 'Остановки',
+    reconcile_stops: 'Сверка списка остановок',
 }
 
 /** Карточка сводки для окна чата: цифры system_overview без участия модели. */
@@ -315,13 +427,16 @@ function assistantRequest(messages: UIMessage[], ctx: VectorToolContext, options
         name: 'routerai',
     })
     const system = systemPrompt(ctx.now, options)
-    const textRequest = isTextRequest(messages)
-    const textCalls = textRequestData(messages, ctx.now)
+    const textRequest = !options.preloadedSystemNote && isTextRequest(messages)
+    const textCalls = !options.preloadedSystemNote ? textRequestData(messages, ctx.now) : null
     // Запрос данных один на ответ, сколько бы шагов ни было.
     let loadedText: Promise<string> | null = null
     const tools = vectorToolSet(ctx, textRequest ? TEXT_REQUEST_LIMIT : undefined)
     // Письмо или поручение — текст, а не документ: отчёт и графики для такого ответа закрыты.
     if (textRequest) { delete tools[REPORT_TOOL_NAME]; delete tools[CHART_TOOL_NAME] }
+    const preloadedLoader = options.preloadedSystemNote
+        ? () => Promise.resolve(options.preloadedSystemNote!)
+        : textCalls ? () => loadedText ??= loadTextData(ctx, textCalls) : null
     return {
         // Chat Completions: RouterAI и GigaChat не поддерживают Responses API.
         // Вызов инструмента, написанный текстом (разметка GigaChat), до пользователя не доходит: он выполняется как настоящий.
@@ -330,7 +445,7 @@ function assistantRequest(messages: UIMessage[], ctx: VectorToolContext, options
         messages: toModelMessages(messages),
         tools,
         stopWhen: stepCountIs(MAX_STEPS),
-        prepareStep: finishWithText(system, textCalls ? () => loadedText ??= loadTextData(ctx, textCalls) : null),
+        prepareStep: finishWithText(system, preloadedLoader),
         temperature: 0.1,
         // GigaChat не умеет несколько вызовов за шаг: пытаясь, пишет их текстом.
         providerOptions: { openai: { parallelToolCalls: false } },
@@ -349,6 +464,8 @@ export async function answerWithVectorAssistant(messages: UIMessage[], ctx: Vect
     if (!lastIsQuestion(messages)) return 'Напишите вопрос.'
     const canned = cannedReply(messages)
     if (canned) return canned
+    const archive = await buildVideoArchiveReply(messages, ctx)
+    if (archive) return archive
     const result = await generateText(assistantRequest(messages, ctx, options))
     await options.onUsage?.(result.totalUsage)
     // Модель может писать ответ частями между вызовами инструментов — окно чата показывает их все, отдаём так же.
