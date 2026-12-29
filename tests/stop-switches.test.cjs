@@ -6,6 +6,7 @@ const dom = new JSDOM('', { url: 'https://test.invalid' })
 global.window = dom.window
 global.Node = window.Node
 global.MutationObserver = window.MutationObserver
+global.getComputedStyle = window.getComputedStyle
 global.document = dom.window.document
 global.IS_REACT_ACT_ENVIRONMENT = true
 const { createRoot } = require('react-dom/client')
