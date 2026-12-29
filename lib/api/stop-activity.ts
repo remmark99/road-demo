@@ -288,8 +288,6 @@ export function buildStopActivity({
             : incidents.has(stop.id)
 
         const lastDataAt = latest(stop.last_ok_at, lastSensorAt, lastCameraAt.get(stop.id))
-        const waiting = (hasController || totalCameraCount > 0) && !sensorsOnline && !camerasOnline && !lastDataAt
-            && !controllerOutageIds.includes(stop.id) && monitored.controllers.get(stop.id) !== 'offline' && !offlineCamera.has(stop.id)
         stops[String(stop.id)] = {
             sensors_online: sensorsOnline,
             cameras_online: camerasOnline,
@@ -297,7 +295,7 @@ export function buildStopActivity({
             total_camera_count: totalCameraCount,
             has_controller: hasController,
             has_equipment: hasController || totalCameraCount > 0,
-            activity_status: waiting ? 'waiting' : resolveActivityStatus(sensorsOnline, camerasOnline),
+            activity_status: resolveActivityStatus(sensorsOnline, camerasOnline),
             last_data_at: lastDataAt,
             last_ping_at: lastPingAt,
             last_sensor_at: lastSensorAt,

@@ -56,9 +56,9 @@ test('explicit outside differs from a missing row with identical inventory', asy
  const result = toSensorsOnlyStops(await fetchBusStopsGeoJSON())
  assert.deepEqual(result.features.map(f => f.properties.sensor_data.activity_status), ['outside','unknown'])
 })
-test('waiting for first data differs from stale evidence and confirmed outage', () => {
+test('equipped stop without history is inactive (no waiting status)', () => {
  const get = (stop, extra = {}) => activity(stop, [], {sensorRows:[], ...extra})
- assert.equal(get({}).activity_status, 'waiting')
+ assert.equal(get({}).activity_status, 'inactive')
  assert.equal(get({last_ok_at:at(100000)}).activity_status, 'inactive')
  assert.equal(get({}, {controllerOutageIds:[151]}).activity_status, 'inactive')
  assert.equal(get({}, {cameraRows:[{bus_stop_id:151,status:'offline',last_seen_at:at(100000)}]}).last_data_at, at(100000))
@@ -98,7 +98,9 @@ test('last measurement is the latest valid reading, not the last poll or camera 
  const get = sensorRows => activity({last_ping_at:at(0)}, [], {sensorRows, cameraRows:[{bus_stop_id:151,last_seen_at:at(0)}]})
  assert.match(mapStopPresentation(get(sensorRows)).timestamp, /10:59:57/)
  assert.equal(mapStopPresentation(get([])).timestamp, 'Нет данных')
- assert.equal(mapStopPresentation().label, 'Нет данных')
+ assert.equal(mapStopPresentation().label, 'Без оборудования')
+ assert.equal(mapStopPresentation({ activity_status: 'unknown', has_equipment: true }).label, 'Не в сети')
+ assert.equal(mapStopPresentation({ activity_status: 'waiting', has_equipment: true }).label, 'Не в сети')
 })
 test('modal telemetry effect depends on stop identity, not changing live properties', () => {
  const source = fs.readFileSync(path.resolve(__dirname, '../components/map/bus-stop-modal.tsx'), 'utf8')

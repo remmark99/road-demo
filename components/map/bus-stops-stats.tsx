@@ -241,9 +241,7 @@ const STATUS_COUNT_CLASS: Record<BusStopStatusKey, string> = {
     online: "text-green-500",
     offline: "",
     incidents: "text-red-500",
-    unknown: "text-violet-400",
     outside: "text-slate-500",
-    waiting: "text-cyan-500",
     unequipped: "text-blue-500",
 }
 
@@ -359,7 +357,7 @@ export function BusStopsStats({
         // могут быть только камеры, только датчики или и то, и другое.
         let withCameras = 0, withSensors = 0
         const statusCounts: Record<BusStopStatusKey, number> =
-            { online: 0, offline: 0, incidents: 0, unknown: 0, outside: 0, waiting: 0, unequipped: 0 }
+            { online: 0, offline: 0, incidents: 0, outside: 0, unequipped: 0 }
         const sensorsOnline: FocusItem[] = []
         const sensorsOffline: FocusItem[] = []
 
@@ -393,7 +391,8 @@ export function BusStopsStats({
                     lat: info.lat,
                     spiderify: false,
                 }
-                if (['outside','waiting','unknown'].includes(sd.activity_status) || sd.sensors_history_known === false) sensorsUnknown++
+                if (sd.activity_status === 'outside') return
+                if (sd.activity_status === 'unknown' || sd.sensors_history_known === false) sensorsUnknown++
                 else if (sd.sensors_online) sensorsOnline.push(item)
                 else sensorsOffline.push(item)
             }
