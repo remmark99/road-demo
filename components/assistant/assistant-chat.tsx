@@ -6,7 +6,7 @@ import { DefaultChatTransport, type ChatTransport, type UIMessage } from "ai"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
-    AlertTriangle, ArrowUp, AudioLines, Check, CircleAlert, Copy, CornerDownRight, Database, FileSpreadsheet, Loader2, Mic, PanelLeft, PanelLeftClose, Paperclip, Search, Snowflake, Square, SquarePen, Volume2, X,
+    AlertTriangle, ArrowUp, AudioLines, Bell, Check, CircleAlert, Copy, CornerDownRight, Database, ExternalLink, FileSpreadsheet, Loader2, MapPin, Mic, PanelLeft, PanelLeftClose, Paperclip, Search, Snowflake, Square, SquarePen, Volume2, X,
     Trash2, WifiOff, Sparkles, FileBarChart2, LineChart as LineChartIcon, Lock, PenLine,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -157,7 +157,7 @@ function ExcelAllButton({ tables, title }: { tables: ChatTable[]; title: string 
     )
 }
 
-const MARKDOWN = "markdown-content text-[15px] leading-7 text-foreground/90 [&_a]:text-primary [&_a]:underline [&_li]:my-1 [&_li]:pl-0.5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_li::marker]:text-muted-foreground/60 [&_p]:my-2 first:[&_p]:mt-0 [&_strong]:font-semibold [&_strong]:text-foreground [&_h1]:mb-1 [&_h1]:mt-4 [&_h1]:text-lg [&_h1]:font-semibold [&_h2]:mb-1 [&_h2]:mt-4 [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:mt-4 [&_h3]:text-[15px] [&_h3]:font-semibold [&_h3]:text-foreground [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-[13px] [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground"
+const MARKDOWN = "markdown-content text-[14.5px] leading-[1.68] text-foreground/90 [&_li]:leading-6 [&_li]:pl-0.5 [&_ol]:my-2.5 [&_ol]:space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:my-2.5 [&_ul]:space-y-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_li::marker]:text-primary/60 [&_p]:my-2.5 first:[&_p]:mt-0 last:[&_p]:mb-0 [&_strong]:font-semibold [&_strong]:text-foreground [&_h1]:mb-1.5 [&_h1]:mt-4 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-1.5 [&_h2]:mt-4 [&_h2]:text-[15px] [&_h2]:font-semibold [&_h3]:mb-1.5 [&_h3]:mt-3.5 [&_h3]:text-[14px] [&_h3]:font-semibold [&_h3]:tracking-[-0.01em] [&_h3]:text-foreground [&_code]:rounded-md [&_code]:bg-muted/80 [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:text-[12.5px] [&_code]:font-mono [&_hr]:my-3 [&_hr]:border-border/60 [&_blockquote]:my-3 [&_blockquote]:rounded-r-lg [&_blockquote]:border-l-2 [&_blockquote]:border-primary/45 [&_blockquote]:bg-muted/45 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-[13.5px] [&_blockquote]:leading-6 [&_blockquote]:text-foreground/85 [&_blockquote_p]:my-0"
 
 interface SpeechControls {
     enabled: boolean
@@ -198,13 +198,64 @@ function markdownTables(text: string): ChatTable[] {
     return tables
 }
 
+/** Убирает лишние «|» и «·» между соседними ссылками-кнопками (вне Markdown-таблиц). */
+function polishLinkSeparators(markdown: string) {
+    return markdown
+        .split("\n")
+        .map(line => /^\s*\|/.test(line) ? line : line.replace(/\)\s*[|•·]\s*(?=\[)/g, ") "))
+        .join("\n")
+}
+
+/** Сокращает громоздкую подпись вроде «Открыть на карте: ...» внутри компактной плашки. */
+function compactMapLabel(children: ReactNode): ReactNode {
+    if (typeof children !== "string") return children
+    const trimmed = children.trim()
+    if (/^открыть на карте$/i.test(trimmed)) return "На карте"
+    const stripped = trimmed.replace(/^открыть на карте\s*[:—–-]\s*/i, "").trim()
+    return stripped || trimmed
+}
+
 /** Компоненты Markdown — постоянные, иначе таблицы теряли бы сортировку при каждом рендере. */
 const REMARK_PLUGINS = [remarkGfm]
 const SAFE_HREF = /^(?:\/(?!\/)|https?:\/\/)/i
 const MARKDOWN_COMPONENTS: Components = {
-    a: ({ href, children }) => href && SAFE_HREF.test(href)
-        ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
-        : <span>{children}</span>,
+    a: ({ href, children }) => {
+        if (!href || !SAFE_HREF.test(href)) return <span>{children}</span>
+        const isMap = href === "/" || href.startsWith("/?stop=")
+        const isEvents = href.startsWith("/notifications")
+        if (isMap) {
+            return (
+                <a
+                    href={href} target="_blank" rel="noopener noreferrer"
+                    className="mx-0.5 my-0.5 inline-flex items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/[0.06] px-2 py-0.5 align-baseline text-[12.5px] font-medium leading-tight text-sky-700 no-underline transition-colors hover:border-sky-500/45 hover:bg-sky-500/15 dark:border-sky-400/25 dark:bg-sky-400/10 dark:text-sky-300"
+                >
+                    <MapPin className="h-3 w-3 shrink-0 opacity-80" />
+                    <span>{compactMapLabel(children)}</span>
+                </a>
+            )
+        }
+        if (isEvents) {
+            return (
+                <a
+                    href={href} target="_blank" rel="noopener noreferrer"
+                    className="mx-0.5 my-0.5 inline-flex items-center gap-1 rounded-md border border-amber-500/25 bg-amber-500/[0.07] px-2 py-0.5 align-baseline text-[12.5px] font-medium leading-tight text-amber-700 no-underline transition-colors hover:border-amber-500/45 hover:bg-amber-500/15 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-300"
+                >
+                    <Bell className="h-3 w-3 shrink-0 opacity-80" />
+                    <span>{children}</span>
+                </a>
+            )
+        }
+        const external = /^https?:\/\//i.test(href)
+        return (
+            <a
+                href={href} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-primary underline decoration-primary/35 underline-offset-4 transition-colors hover:decoration-primary"
+            >
+                <span>{children}</span>
+                {external && <ExternalLink className="h-3 w-3 shrink-0 opacity-70" />}
+            </a>
+        )
+    },
     table: ({ node, ...props }) => {
         const table = tableFromHast(node as never, "Таблица из ответа")
         return table ? <MarkdownTable table={table} /> : <div className="overflow-x-auto"><table {...props} /></div>
@@ -252,11 +303,13 @@ function AssistantMessage({ message, streaming, speech, asked = "", onAsk, last 
     const text = messageText(message)
     // В отчёте свои таблицы и цифры: под ним остаются только его графики и карточка с файлами.
     const reportCharts = reports.flatMap(report => report.sections.flatMap(section => section.chart ? [section.chart] : []))
-    // Таблицы данных — только когда их просили, или когда выполнена сверка списка остановок.
+    // Таблицы данных показываем компактной карточкой под ответом; раскрываем сразу, когда просили таблицу/Excel или это сверка списка.
     const hasReconcile = tools.some(part => toolName(part) === "reconcile_stops" && part.state === "output-available")
-    const showTables = (hasReconcile || WANTS_TABLE.test(asked)) && !reports.length
+    const expandTables = (hasReconcile || WANTS_TABLE.test(asked)) && !reports.length
+    const showTableCards = !streaming && !reports.length && dataTables.length > 0
     const tokens = (message.metadata as AssistantMessageMetadata | undefined)?.tokens
     const allTables = streaming ? [] : [...markdownTables(text), ...dataTables]
+    const renderedText = text ? polishLinkSeparators(text) : ""
     return (
         <div className="group/message flex gap-3">
             <AssistantAvatar className="mt-0.5" />
@@ -265,7 +318,7 @@ function AssistantMessage({ message, streaming, speech, asked = "", onAsk, last 
                 {charts.map((chart, index) => <ChartCard key={`${chart.title}-${index}`} chart={chart} />)}
                 {text ? (
                     <div className={MARKDOWN}>
-                        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{text}</ReactMarkdown>
+                        <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{renderedText}</ReactMarkdown>
                     </div>
                 ) : streaming ? (
                     <div className="flex h-7 items-center gap-1" aria-label="Ассистент думает">
@@ -274,13 +327,13 @@ function AssistantMessage({ message, streaming, speech, asked = "", onAsk, last 
                     </div>
                 ) : null}
                 {!streaming && !reports.length && overviews.slice(-1).map(overview => <OverviewCard key={overview.asOf} overview={overview} onAsk={onAsk} />)}
-                {showTables && dataTables.map((table, index) => <DataTableCard key={`${table.title}-${index}`} table={table} defaultOpen />)}
+                {showTableCards && dataTables.map((table, index) => <DataTableCard key={`${table.title}-${index}`} table={table} defaultOpen={expandTables} />)}
                 {reportCharts.map((chart, index) => <ChartCard key={`report-${chart.title}-${index}`} chart={chart} />)}
                 {reports.map((report, index) => <ReportCard key={`${report.generatedAt}-${index}`} report={report} withSummary={!text} />)}
                 {text && !streaming && (
                     <div className="mt-1.5 flex flex-wrap items-center gap-0.5">
                         <CopyButton text={text} />
-                        {allTables.length > (showTables || !dataTables.length ? 1 : 0) && <ExcelAllButton tables={allTables} title={allTables[0].title} />}
+                        {allTables.length > (showTableCards || !dataTables.length ? 1 : 0) && <ExcelAllButton tables={allTables} title={allTables[0].title} />}
                         {speech.enabled && <ListenButton id={message.id} text={text} speech={speech} />}
                         {typeof tokens === "number" && tokens > 0 && (
                             <span className="ml-auto pl-2 text-[11px] tabular-nums text-muted-foreground/70 opacity-0 transition-opacity group-hover/message:opacity-100" title="Токены модели на этот ответ: вопрос, данные и сам ответ">
