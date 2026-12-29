@@ -3,6 +3,7 @@
 import { preserveMapOverlays } from "@/lib/map-style-overlays"
 import { useOutdoorClimate } from "@/lib/hooks/use-outdoor-climate"
 import { StopClusterPopup, type StopCluster } from "./stop-cluster-popup"
+import { StopSearch } from "./stop-search"
 import { SokolTemperature } from "./sokol-temperature"
 
 import { useCallback, useEffect, useRef, useState, useMemo } from "react"
@@ -199,6 +200,8 @@ interface SurgutMapProps {
   focusTarget?: MapFocusTarget | null
   /** Выбранная строка разбивки в боковой панели — на карте остаётся только этот класс. */
   stopClass?: StopEquipmentClass
+  /** Сброс фильтра оснащения (например, при переходе к остановке из поиска). */
+  onResetStopClass?: () => void
 }
 
 // Build MapLibre expressions for road styling based on highway type
@@ -283,11 +286,12 @@ function pinnedStopContent(properties: BusStopProperties, condition: StopConditi
   return root
 }
 
-export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, timelineRange, statusOverride, hoveredSegmentId, onHoverSegment, focusTarget, historySnapshot = null, stopClass = "all" }: SurgutMapProps) {
+export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, timelineRange, statusOverride, hoveredSegmentId, onHoverSegment, focusTarget, historySnapshot = null, stopClass = "all", onResetStopClass }: SurgutMapProps) {
 
   const { reading: outdoorTemperature, loading: weatherLoading } = useOutdoorClimate(historicalAt ?? null)
 
   const lastFocusRequest = useRef<number | null>(null)
+  const searchPopupRef = useRef<maplibregl.Popup | null>(null)
   const mapContainer = useRef<HTMLDivElement>(null)
   const map = useRef<maplibregl.Map | null>(null)
   const [selectedCamera, setSelectedCamera] = useState<Camera | null>(null)
@@ -809,6 +813,8 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
           if (feature) {
             const props = feature.properties as any
             popup.remove()
+            searchPopupRef.current?.remove()
+            searchPopupRef.current = null
             if (pinModeRef.current) {
               const stopId = Number(props.id)
               setPinnedStops(prev => prev.includes(stopId) ? prev : [...prev, stopId].slice(-MAX_PINNED_STOPS))
@@ -1740,6 +1746,66 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
       essential: true,
     })
   }, [city, mapLoaded])
+
+  // Очищаем попап поиска при размонтировании или смене момента истории.
+  useEffect(() => {
+    return () => {
+      searchPopupRef.current?.remove()
+      searchPopupRef.current = null
+    }
+  }, [historySnapshot])
+
+  const handleSearchStopSelect = useCallback((feature: BusStopsGeoJSON["features"][number]) => {
+    if (!map.current || !mapLoaded) return
+
+    if (stopClass !== "all") onResetStopClass?.()
+    const filterKey = busStopStatusKey(feature.properties.sensor_data)
+    setBusStopFilters(prev => (prev[filterKey] ? prev : { ...prev, [filterKey]: true }))
+
+    if (showStopConditions && conditionLevels.length > 0) {
+      const level = stopConditions?.get(feature.properties.id)?.level
+      if (!level || !conditionLevels.includes(level)) setConditionLevels([])
+    }
+
+    closeStopCluster()
+    setSelectedCamera(null)
+    setSelectedBusStop(null)
+    searchPopupRef.current?.remove()
+
+    const [lng, lat] = feature.geometry.coordinates
+    map.current.flyTo({
+      center: [lng, lat],
+      zoom: Math.max(map.current.getZoom(), 17.5),
+      duration: 900,
+      essential: true,
+    })
+
+    const at = historicalAt ? Date.parse(historicalAt) : Date.now()
+    const condition = stopConditions?.get(feature.properties.id) ?? null
+    const popup = new maplibregl.Popup({
+      closeButton: true,
+      closeOnClick: false,
+      closeOnMove: false,
+      maxWidth: "280px",
+      offset: 14,
+    })
+    const content = pinnedStopContent(
+      feature.properties,
+      condition,
+      Number.isFinite(at) ? at : Date.now(),
+      Boolean(historicalAt),
+      () => {
+        popup.remove()
+        setSelectedCamera(null)
+        setSelectedBusStop({ ...feature.properties })
+      },
+    )
+    popup.setLngLat([lng, lat]).setDOMContent(content).addTo(map.current)
+    popup.on("close", () => {
+      if (searchPopupRef.current === popup) searchPopupRef.current = null
+    })
+    searchPopupRef.current = popup
+  }, [mapLoaded, stopClass, onResetStopClass, setBusStopFilters, showStopConditions, conditionLevels, stopConditions, closeStopCluster, historicalAt])
 
   // Fly to a stop picked in the sidebar (списки камер / датчиков)
   useEffect(() => {
@@ -2690,6 +2756,12 @@ export function SurgutMap({ selectedTime, historicalAt, historyLoading = false, 
 
       {/* Map Controls */}
       <div className="absolute top-4 left-4 z-10 flex flex-col items-start gap-2">
+        {hasModule('stops') && (
+          <StopSearch
+            features={busStopsData?.features ?? []}
+            onSelect={handleSearchStopSelect}
+          />
+        )}
         {hasModule('roads') && (
           <Select value={selectedContractor} onValueChange={setSelectedContractor}>
             <SelectTrigger className="w-72 bg-card text-card-foreground border border-border rounded-lg h-10 shadow-sm font-medium">

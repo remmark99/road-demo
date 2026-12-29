@@ -77,9 +77,10 @@ for (const [status, has_equipment, incident, label, color] of [
   ['active', true, false, 'Активна', '#22c55e'],
   ['partial', true, false, 'Частично активна', '#eab308'],
   ['inactive', true, false, 'Не в сети', '#9ca3af'],
-  ['unknown', false, false, 'Нет данных', '#a78bfa'],
+  ['unknown', false, false, 'Без оборудования', '#3b82f6'],
+  ['unknown', true, false, 'Не в сети', '#9ca3af'],
   ['outside', true, false, 'Вне лицензии', '#475569'],
-  ['waiting', true, false, 'Ожидание первых данных', '#06b6d4'],
+  ['waiting', true, false, 'Не в сети', '#9ca3af'],
 ]) {
   test(`cluster row shows ${label} with its map color`, t => {
     const list = renderList(t, [stop(42, { sensor_data: { activity_status: status, has_equipment, incident } })])

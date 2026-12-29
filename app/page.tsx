@@ -76,6 +76,7 @@ function MapPageContent() {
               onHoverSegment={setHoveredSegmentId}
               focusTarget={focusTarget}
               stopClass={stopClass}
+              onResetStopClass={() => setStopClass("all")}
             />
             <details className="absolute top-4 right-14 z-20 md:hidden">
               <summary className="cursor-pointer rounded border bg-card px-3 py-2 text-sm shadow">Информация</summary>
